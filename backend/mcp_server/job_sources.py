@@ -41,6 +41,24 @@ def _trim(text: Any, limit: int = 800) -> str:
     return re.sub(r"\s+\n", "\n", str(text)).strip()[:limit]
 
 
+def _label(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip() or default
+    if isinstance(value, dict):
+        for key in ("zh_cn", "i18n", "name", "label", "en_us"):
+            v = value.get(key)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        return default
+    if isinstance(value, list):
+        parts = [_label(item) for item in value]
+        clean = [p for p in parts if p]
+        return " · ".join(dict.fromkeys(clean[:3])) or default
+    return str(value).strip() or default
+
+
 async def _fetch_bytedance(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
     meta = COMPANY_MAP["bytedance"]
     csrf_resp = await client.post(
@@ -68,13 +86,17 @@ async def _fetch_bytedance(client: httpx.AsyncClient, keyword: str, limit: int) 
     posts = (r.json().get("data") or {}).get("job_post_list") or []
     items = []
     for p in posts:
-        title = str(p.get("title") or "").strip()
-        cat = str((p.get("job_category") or {}).get("name") or "")
+        title = _label(p.get("title"))
+        cat = _label((p.get("job_category") or {}).get("name") or p.get("job_category"))
         if not title or not _is_rd_job(title, cat):
             continue
-        city = str((p.get("city_info") or {}).get("name") or "")
+        city = _label((p.get("city_info") or {}).get("name") or p.get("city_info"))
         if not city and isinstance(p.get("city_list"), list):
-            city = " / ".join(str(c.get("name", "")) for c in p["city_list"][:3] if isinstance(c, dict))
+            city = _label(p["city_list"])
+        recruit_obj = p.get("recruit_type") or {}
+        recruit_label = _label(recruit_obj.get("name") if isinstance(recruit_obj, dict) else recruit_obj, "校招/实习")
+        subject_obj = p.get("job_subject") or {}
+        dept_label = _label(subject_obj.get("name") if isinstance(subject_obj, dict) else subject_obj)
         items.append({
             "id": f"bytedance:{p.get('id')}",
             "company": meta["name"],
@@ -82,8 +104,8 @@ async def _fetch_bytedance(client: httpx.AsyncClient, keyword: str, limit: int) 
             "title": title,
             "category": cat or "研发",
             "city": city or "多地",
-            "department": str((p.get("job_subject") or {}).get("name") or ""),
-            "recruit_type": str((p.get("recruit_type") or {}).get("name") or "校招/实习"),
+            "department": dept_label,
+            "recruit_type": recruit_label,
             "description": _trim(p.get("description")),
             "requirement": _trim(p.get("requirement")),
             "url": f"https://jobs.bytedance.com/campus/position/{p.get('id')}/detail",
@@ -242,11 +264,11 @@ async def _fetch_meituan(client: httpx.AsyncClient, keyword: str, limit: int) ->
     posts = (r.json().get("data") or {}).get("list") or []
     items = []
     for p in posts:
-        title = str(p.get("name") or "").strip()
-        family = str(p.get("jobFamily") or "")
+        title = _label(p.get("name"))
+        family = _label(p.get("jobFamily"))
         if not title or not _is_rd_job(title, family):
             continue
-        cities = [c.get("name", "") for c in (p.get("cityList") or []) if isinstance(c, dict) and c.get("name")]
+        city = _label(p.get("cityList"), "北京/上海")
         uid = str(p.get("jobUnionId") or "")
         items.append({
             "id": f"meituan:{uid}",
@@ -254,9 +276,9 @@ async def _fetch_meituan(client: httpx.AsyncClient, keyword: str, limit: int) ->
             "company_key": "meituan",
             "title": title,
             "category": family or "技术类",
-            "city": " / ".join(cities[:3]) or "北京/上海",
-            "department": str(p.get("department") or p.get("jobFamilyGroup") or ""),
-            "recruit_type": str(p.get("projectName") or "校招/热招"),
+            "city": city,
+            "department": _label(p.get("department")) or _label(p.get("jobFamilyGroup")),
+            "recruit_type": _label(p.get("projectName"), "校招/热招"),
             "description": _trim(p.get("jobDuty") or p.get("desc")),
             "requirement": _trim(p.get("jobRequirement")),
             "url": f"https://zhaopin.meituan.com/web/position/detail?jobUnionId={uid}&highlightType=campus" if uid else meta["portal_url"],

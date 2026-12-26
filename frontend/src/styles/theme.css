@@ -1367,9 +1367,14 @@ a:hover {
 .job-card-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--border-hairline);
+}
+
+.job-card-actions .btn svg {
+  flex-shrink: 0;
 }
 
 /* Screenshot Dropzone */
@@ -1405,7 +1410,7 @@ a:hover {
   animation: spin 0.9s linear infinite;
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1180px) {
   .jobs-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1418,7 +1423,14 @@ a:hover {
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1200px) {
+  .workspace-container {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    padding: 18px 20px 24px;
+  }
+}
+
+@media (max-width: 960px) {
   .workspace-container {
     grid-template-columns: 1fr;
   }

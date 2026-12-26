@@ -77,6 +77,10 @@ export function App() {
     void refreshHealth();
   }, [refreshHealth]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab]);
+
   const applySseEvent = useCallback((assistantId: string, evt: SseEvent) => {
     const data = evt.data || {};
     switch (evt.type) {

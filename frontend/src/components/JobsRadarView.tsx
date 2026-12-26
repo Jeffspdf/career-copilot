@@ -144,7 +144,7 @@ export function JobsRadarView({ onAnalyzeJob, onMockInterviewJob }: JobsRadarVie
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜岗位关键词（如 Java / Go / 前端 / 实习）"
+              placeholder="搜关键词（如 Java / Go / 前端）"
             />
             <button type="submit" className="btn btn-primary" style={{ padding: '6px 14px', fontSize: 12.5 }}>
               检索
