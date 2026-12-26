@@ -114,6 +114,30 @@ export interface TraceSummary {
   created_at: string;
 }
 
+export interface EvalDimension {
+  key: string;
+  label: string;
+  score: number;
+  passed: number;
+  total: number;
+  avg_ms: number;
+}
+
+export interface EvalReport {
+  generated_at: string;
+  overall_score: number;
+  passed_cases: number;
+  total_cases: number;
+  p50_ms: number;
+  p95_ms: number;
+  dimensions: EvalDimension[];
+}
+
+export interface EvalResponse {
+  available: boolean;
+  report: EvalReport | null;
+}
+
 export interface NodeEventData {
   node: string;
   status: 'running' | 'completed' | 'interrupted' | 'error';

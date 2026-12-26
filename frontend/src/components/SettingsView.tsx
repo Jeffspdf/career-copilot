@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, Cpu, Layers, ShieldCheck, Wrench } from 'lucide-react';
+import { BarChart3, Check, Cpu, Layers, Play, ShieldCheck, Wrench } from 'lucide-react';
 import { api } from '../api';
-import type { HealthResponse, SettingsResponse, SkillItem } from '../types';
+import type { EvalReport, HealthResponse, SettingsResponse, SkillItem } from '../types';
 
 interface SettingsViewProps {
   onSettingsUpdated: () => void;
@@ -18,6 +18,8 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
+  const [runningEval, setRunningEval] = useState(false);
 
   const [apiBaseUrl, setApiBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -35,10 +37,16 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
 
   const load = async () => {
     try {
-      const [s, h, sk] = await Promise.all([api.getSettings(), api.getHealth(), api.getSkills()]);
+      const [s, h, sk, ev] = await Promise.all([
+        api.getSettings(),
+        api.getHealth(),
+        api.getSkills(),
+        api.getLatestEval().catch(() => ({ available: false, report: null })),
+      ]);
       setSettings(s);
       setHealth(h);
       setSkills(sk.items || []);
+      setEvalReport(ev.report || null);
       setApiBaseUrl(s.api_base_url);
       setModel(s.model);
       setTemperature(s.temperature);
@@ -74,6 +82,20 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
       setFeedback({ type: 'error', text: err instanceof Error ? err.message : '保存失败' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRunEval = async () => {
+    setRunningEval(true);
+    setFeedback(null);
+    try {
+      const res = await api.runEval();
+      setEvalReport(res.report || null);
+      setFeedback({ type: 'success', text: 'Agent 5 维自动化评测完成。' });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : '评测执行失败' });
+    } finally {
+      setRunningEval(false);
     }
   };
 
@@ -209,6 +231,53 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
 
         {/* System Architecture & Live Inventory */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section className="card" style={{ padding: 22 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                <BarChart3 size={15} />
+                Agent 评测成绩单
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '5px 12px', fontSize: 12 }}
+                disabled={runningEval}
+                onClick={handleRunEval}
+              >
+                <Play size={12} />
+                {runningEval ? '评测中...' : '运行评测'}
+              </button>
+            </div>
+            {evalReport ? (
+              <div className="stack-sm" style={{ gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+                  <div>
+                    <span style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.03em' }}>
+                      {Math.round(evalReport.overall_score)}
+                    </span>
+                    <span className="tiny muted" style={{ marginLeft: 4 }}>/ 100</span>
+                  </div>
+                  <span className="tiny mono muted">
+                    {evalReport.passed_cases}/{evalReport.total_cases} 通过 · P50 {evalReport.p50_ms.toFixed(1)}ms · P95 {evalReport.p95_ms.toFixed(1)}ms
+                  </span>
+                </div>
+                {evalReport.dimensions.map((d) => (
+                  <div key={d.key}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                      <span>{d.label}</span>
+                      <span className="mono muted">{d.passed}/{d.total} ({Math.round(d.score)}%)</span>
+                    </div>
+                    <div className="ml-bar-track" style={{ marginBottom: 0 }}>
+                      <div className="ml-bar-fill" style={{ width: `${Math.min(100, d.score)}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="tiny muted">点击“运行评测”执行 5 维自动化评测集</div>
+            )}
+          </section>
+
           <section className="card" style={{ padding: 22 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 12 }}>
               <Wrench size={15} />

@@ -1,8 +1,11 @@
 import json
 import re
 import sqlite3
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path, PureWindowsPath
+from threading import Lock
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
@@ -86,6 +89,8 @@ def safe_file(directory, name, extensions):
 
 def create_app(root: Path = ROOT):
     knowledge, exports = root / "data" / "knowledge", root / "data" / "exports"
+    eval_path = root / "data" / "eval_latest.json"
+    eval_lock = Lock()
     config = Config(root / ".env")
     repo = Repository()
     skills = SkillLoader()
@@ -292,6 +297,24 @@ def create_app(root: Path = ROOT):
     @app.get("/api/traces")
     def traces(limit: int = Query(20, ge=1)):
         return {"items": repo.traces(limit)}
+
+    @app.get("/api/eval/latest")
+    def latest_eval():
+        if not eval_path.is_file():
+            return {"available": False, "report": None}
+        return {"available": True, "report": json.loads(eval_path.read_text(encoding="utf-8"))}
+
+    @app.post("/api/eval/run")
+    def run_eval():
+        if not eval_lock.acquire(blocking=False):
+            raise HTTPException(409, "评测正在运行，请稍候再试")
+        try:
+            # Keep the evaluator's model and network fixtures out of live requests.
+            subprocess.run([sys.executable, "-X", "utf8", "-m", "backend.eval.runner", str(root.resolve())],
+                           cwd=ROOT, check=True)
+            return latest_eval()
+        finally:
+            eval_lock.release()
 
     return app
 

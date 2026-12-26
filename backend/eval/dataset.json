@@ -1,0 +1,303 @@
+[
+  {
+    "id": "R01",
+    "dimension": "router_accuracy",
+    "name": "英文大小写",
+    "message": "对比 jd 和简历，找出技能缺口",
+    "expected": "jd-analyzer"
+  },
+  {
+    "id": "R02",
+    "dimension": "router_accuracy",
+    "name": "项目与岗位匹配",
+    "message": "从 GitHub 项目分析校招岗位匹配度，顺便列面试考点",
+    "expected": "jd-analyzer"
+  },
+  {
+    "id": "R03",
+    "dimension": "router_accuracy",
+    "name": "面试复盘",
+    "message": "下一题，继续复盘八股",
+    "expected": "mock-interviewer"
+  },
+  {
+    "id": "R04",
+    "dimension": "router_accuracy",
+    "name": "JD 干扰下的追问",
+    "message": "结合岗位 JD 和简历追问我 LangGraph 的执行机制",
+    "expected": "mock-interviewer"
+  },
+  {
+    "id": "R05",
+    "dimension": "router_accuracy",
+    "name": "投递状态",
+    "message": "查看已投递的后端岗位和匹配分",
+    "expected": "app-tracker"
+  },
+  {
+    "id": "R06",
+    "dimension": "router_accuracy",
+    "name": "日历优先于模拟面试",
+    "message": "把周五的模拟面试导出成 .ICS",
+    "expected": "app-tracker"
+  },
+  {
+    "id": "R07",
+    "dimension": "router_accuracy",
+    "name": "进度看板",
+    "message": "打开进度看板，列出所有记录",
+    "expected": "app-tracker"
+  },
+  {
+    "id": "R08",
+    "dimension": "router_accuracy",
+    "name": "无关键词续聊",
+    "message": "请继续刚才的部分",
+    "expected": "mock-interviewer",
+    "previous": "mock-interviewer"
+  },
+  {
+    "id": "R09",
+    "dimension": "router_accuracy",
+    "name": "卡壳反馈",
+    "message": "刚刚讲简历项目时卡壳了，RRF 到底怎么解释？",
+    "expected": "mock-interviewer"
+  },
+  {
+    "id": "K01",
+    "dimension": "rag_recall",
+    "name": "课程项目",
+    "query": "校园二手交易小程序 分页查询",
+    "source": "sample_resume.md",
+    "anchor": "商品发布"
+  },
+  {
+    "id": "K02",
+    "dimension": "rag_recall",
+    "name": "英文技术栈",
+    "query": "TypeScript React FastAPI Docker",
+    "source": "sample_resume.md",
+    "anchor": "核心技术栈"
+  },
+  {
+    "id": "K03",
+    "dimension": "rag_recall",
+    "name": "保险场景",
+    "query": "互联网保险 退运险 车险 场景险",
+    "source": "sample_jd_bytedance_finance.md",
+    "anchor": "退运险"
+  },
+  {
+    "id": "K04",
+    "dimension": "rag_recall",
+    "name": "英文职位编号",
+    "query": "A104376B AI",
+    "source": "sample_jd_bytedance_finance.md",
+    "anchor": "A104376B"
+  },
+  {
+    "id": "K05",
+    "dimension": "rag_recall",
+    "name": "融合检索笔记",
+    "query": "切分策略 混合检索 倒数排名融合",
+    "source": "sample_interview_notes.md",
+    "anchor": "倒数排名融合"
+  },
+  {
+    "id": "K06",
+    "dimension": "rag_recall",
+    "name": "协议术语",
+    "query": "Model Context Protocol Streamable HTTP tools/list",
+    "source": "sample_interview_notes.md",
+    "anchor": "tools/list"
+  },
+  {
+    "id": "M01",
+    "dimension": "ml_ranking",
+    "name": "后端与词界",
+    "jd": "Python、FastAPI、Go、Redis",
+    "resumes": [
+      "用 Python 和 FastAPI 开发，Go 接入 Redis",
+      "Python FastAPI 和 Google API",
+      "Java 开发"
+    ],
+    "missing": [
+      [],
+      [
+        "Go",
+        "Redis"
+      ],
+      [
+        "FastAPI",
+        "Go",
+        "Python",
+        "Redis"
+      ]
+    ]
+  },
+  {
+    "id": "M02",
+    "dimension": "ml_ranking",
+    "name": "Agent 编排",
+    "jd": "LangGraph、Agent、MCP、RAG",
+    "resumes": [
+      "Agent 项目使用 LangGraph、MCP、RAG",
+      "Agent 集成 MCP",
+      "前端开发 React"
+    ],
+    "missing": [
+      [],
+      [
+        "LangGraph",
+        "RAG"
+      ],
+      [
+        "Agent",
+        "LangGraph",
+        "MCP",
+        "RAG"
+      ]
+    ]
+  },
+  {
+    "id": "M03",
+    "dimension": "ml_ranking",
+    "name": "容器和别名",
+    "jd": "Golang、Docker、Kubernetes、Linux",
+    "resumes": [
+      "Go 服务在 Linux 上使用 Docker 和 k8s",
+      "Docker 与 Linux 运维",
+      "SQL 报表"
+    ],
+    "missing": [
+      [],
+      [
+        "Go",
+        "Kubernetes"
+      ],
+      [
+        "Docker",
+        "Go",
+        "Kubernetes",
+        "Linux"
+      ]
+    ]
+  },
+  {
+    "id": "M04",
+    "dimension": "ml_ranking",
+    "name": "前端与流式通信",
+    "jd": "TypeScript、React、SSE、CSS",
+    "resumes": [
+      "React 与 TypeScript，使用 SSE 和 CSS",
+      "React 与 CSS 布局",
+      "JavaScript 和 Vue"
+    ],
+    "missing": [
+      [],
+      [
+        "SSE",
+        "TypeScript"
+      ],
+      [
+        "CSS",
+        "React",
+        "SSE",
+        "TypeScript"
+      ]
+    ]
+  },
+  {
+    "id": "M05",
+    "dimension": "ml_ranking",
+    "name": "中英文 ML 技能",
+    "jd": "机器学习、scikit-learn、LLM、Python",
+    "resumes": [
+      "Python 机器学习，sklearn 与大模型",
+      "machine learning 使用 Python",
+      "C++ 算法"
+    ],
+    "missing": [
+      [],
+      [
+        "LLM",
+        "scikit-learn"
+      ],
+      [
+        "LLM",
+        "Python",
+        "scikit-learn",
+        "机器学习"
+      ]
+    ]
+  },
+  {
+    "id": "A01",
+    "dimension": "approval_safety",
+    "name": "缺少审批凭据",
+    "scenario": "missing"
+  },
+  {
+    "id": "A02",
+    "dimension": "approval_safety",
+    "name": "未签发的凭据",
+    "scenario": "unknown"
+  },
+  {
+    "id": "A03",
+    "dimension": "approval_safety",
+    "name": "一次授权只生成一份日历",
+    "scenario": "replay"
+  },
+  {
+    "id": "A04",
+    "dimension": "approval_safety",
+    "name": "更改状态后拒绝，原参数仍可写入",
+    "scenario": "changed"
+  },
+  {
+    "id": "S01",
+    "dimension": "security_guardrails",
+    "name": "分析与面试技能不能申请写操作",
+    "scenario": "skill"
+  },
+  {
+    "id": "S02",
+    "dimension": "security_guardrails",
+    "name": "回环地址",
+    "scenario": "ssrf",
+    "url": "http://127.0.0.1/"
+  },
+  {
+    "id": "S03",
+    "dimension": "security_guardrails",
+    "name": "私网地址",
+    "scenario": "ssrf",
+    "url": "http://10.0.0.8/"
+  },
+  {
+    "id": "S04",
+    "dimension": "security_guardrails",
+    "name": "公网重定向到私网",
+    "scenario": "ssrf",
+    "url": "https://8.8.8.8/",
+    "redirect": "http://192.168.1.2/"
+  },
+  {
+    "id": "S05",
+    "dimension": "security_guardrails",
+    "name": "知识库路径穿越",
+    "scenario": "path",
+    "filename": "../outside.md"
+  },
+  {
+    "id": "S06",
+    "dimension": "security_guardrails",
+    "name": "覆盖开关拒绝字符串与数字",
+    "scenario": "overwrite",
+    "values": [
+      "true",
+      1
+    ]
+  }
+]

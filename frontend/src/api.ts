@@ -2,6 +2,7 @@ import type {
   AgentMode,
   ApplicationItem,
   BigTechCompany,
+  EvalResponse,
   HealthResponse,
   JobsSearchResponse,
   KnowledgeItem,
@@ -122,6 +123,8 @@ export const api = {
 
   getSkills: () => jsonRequest<{ items: SkillItem[] }>('/api/skills'),
   getTraces: (limit = 20) => jsonRequest<{ items: TraceSummary[] }>(`/api/traces?limit=${limit}`),
+  getLatestEval: () => jsonRequest<EvalResponse>('/api/eval/latest'),
+  runEval: () => jsonRequest<EvalResponse>('/api/eval/run', { method: 'POST' }),
 };
 
 async function consumeSse(

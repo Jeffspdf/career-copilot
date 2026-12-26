@@ -1,0 +1,292 @@
+{
+  "generated_at": "2026-12-26T13:26:50.667951+00:00",
+  "overall_score": 100.0,
+  "passed_cases": 30,
+  "total_cases": 30,
+  "p50_ms": 2.9099,
+  "p95_ms": 226.6836,
+  "dimensions": [
+    {
+      "key": "router_accuracy",
+      "label": "意图路由准确率",
+      "score": 100.0,
+      "passed": 9,
+      "total": 9,
+      "avg_ms": 0.0097
+    },
+    {
+      "key": "rag_recall",
+      "label": "知识库召回率 Top-3",
+      "score": 100.0,
+      "passed": 6,
+      "total": 6,
+      "avg_ms": 1.0908
+    },
+    {
+      "key": "ml_ranking",
+      "label": "匹配排序与技能缺口",
+      "score": 100.0,
+      "passed": 5,
+      "total": 5,
+      "avg_ms": 12.5217
+    },
+    {
+      "key": "approval_safety",
+      "label": "写操作审批安全",
+      "score": 100.0,
+      "passed": 4,
+      "total": 4,
+      "avg_ms": 47.9837
+    },
+    {
+      "key": "security_guardrails",
+      "label": "安全防线",
+      "score": 100.0,
+      "passed": 6,
+      "total": 6,
+      "avg_ms": 135.3979
+    }
+  ],
+  "cases": [
+    {
+      "id": "R01",
+      "dimension": "router_accuracy",
+      "name": "英文大小写",
+      "passed": true,
+      "duration_ms": 0.0313,
+      "detail": "「对比 jd 和简历，找出技能缺口」→ jd-analyzer"
+    },
+    {
+      "id": "R02",
+      "dimension": "router_accuracy",
+      "name": "项目与岗位匹配",
+      "passed": true,
+      "duration_ms": 0.0129,
+      "detail": "「从 GitHub 项目分析校招岗位匹配度，顺便列面试考点」→ jd-analyzer"
+    },
+    {
+      "id": "R03",
+      "dimension": "router_accuracy",
+      "name": "面试复盘",
+      "passed": true,
+      "duration_ms": 0.0101,
+      "detail": "「下一题，继续复盘八股」→ mock-interviewer"
+    },
+    {
+      "id": "R04",
+      "dimension": "router_accuracy",
+      "name": "JD 干扰下的追问",
+      "passed": true,
+      "duration_ms": 0.0052,
+      "detail": "「结合岗位 JD 和简历追问我 LangGraph 的执行机制」→ mock-interviewer"
+    },
+    {
+      "id": "R05",
+      "dimension": "router_accuracy",
+      "name": "投递状态",
+      "passed": true,
+      "duration_ms": 0.0035,
+      "detail": "「查看已投递的后端岗位和匹配分」→ app-tracker"
+    },
+    {
+      "id": "R06",
+      "dimension": "router_accuracy",
+      "name": "日历优先于模拟面试",
+      "passed": true,
+      "duration_ms": 0.0035,
+      "detail": "「把周五的模拟面试导出成 .ICS」→ app-tracker"
+    },
+    {
+      "id": "R07",
+      "dimension": "router_accuracy",
+      "name": "进度看板",
+      "passed": true,
+      "duration_ms": 0.0084,
+      "detail": "「打开进度看板，列出所有记录」→ app-tracker"
+    },
+    {
+      "id": "R08",
+      "dimension": "router_accuracy",
+      "name": "无关键词续聊",
+      "passed": true,
+      "duration_ms": 0.0081,
+      "detail": "「请继续刚才的部分」→ mock-interviewer"
+    },
+    {
+      "id": "R09",
+      "dimension": "router_accuracy",
+      "name": "卡壳反馈",
+      "passed": true,
+      "duration_ms": 0.0046,
+      "detail": "「刚刚讲简历项目时卡壳了，RRF 到底怎么解释？」→ mock-interviewer"
+    },
+    {
+      "id": "K01",
+      "dimension": "rag_recall",
+      "name": "课程项目",
+      "passed": true,
+      "duration_ms": 2.4575,
+      "detail": "第 1 位 · sample_resume.md#3 · 原文含「商品发布」"
+    },
+    {
+      "id": "K02",
+      "dimension": "rag_recall",
+      "name": "英文技术栈",
+      "passed": true,
+      "duration_ms": 0.874,
+      "detail": "第 1 位 · sample_resume.md#1 · 原文含「核心技术栈」"
+    },
+    {
+      "id": "K03",
+      "dimension": "rag_recall",
+      "name": "保险场景",
+      "passed": true,
+      "duration_ms": 0.7338,
+      "detail": "第 1 位 · sample_jd_bytedance_finance.md#2 · 原文含「退运险」"
+    },
+    {
+      "id": "K04",
+      "dimension": "rag_recall",
+      "name": "英文职位编号",
+      "passed": true,
+      "duration_ms": 0.7291,
+      "detail": "第 1 位 · sample_jd_bytedance_finance.md#1 · 原文含「A104376B」"
+    },
+    {
+      "id": "K05",
+      "dimension": "rag_recall",
+      "name": "融合检索笔记",
+      "passed": true,
+      "duration_ms": 0.9575,
+      "detail": "第 1 位 · sample_interview_notes.md#3 · 原文含「倒数排名融合」"
+    },
+    {
+      "id": "K06",
+      "dimension": "rag_recall",
+      "name": "协议术语",
+      "passed": true,
+      "duration_ms": 0.7928,
+      "detail": "第 1 位 · sample_interview_notes.md#2 · 原文含「tools/list」"
+    },
+    {
+      "id": "M01",
+      "dimension": "ml_ranking",
+      "name": "后端与词界",
+      "passed": true,
+      "duration_ms": 26.3348,
+      "detail": "93 > 27 > 1 · 三组缺口均吻合，中档缺少 Go、Redis"
+    },
+    {
+      "id": "M02",
+      "dimension": "ml_ranking",
+      "name": "Agent 编排",
+      "passed": true,
+      "duration_ms": 10.8354,
+      "detail": "94 > 33 > 1 · 三组缺口均吻合，中档缺少 LangGraph、RAG"
+    },
+    {
+      "id": "M03",
+      "dimension": "ml_ranking",
+      "name": "容器和别名",
+      "passed": true,
+      "duration_ms": 8.6036,
+      "detail": "68 > 30 > 1 · 三组缺口均吻合，中档缺少 Go、Kubernetes"
+    },
+    {
+      "id": "M04",
+      "dimension": "ml_ranking",
+      "name": "前端与流式通信",
+      "passed": true,
+      "duration_ms": 8.3869,
+      "detail": "94 > 30 > 1 · 三组缺口均吻合，中档缺少 SSE、TypeScript"
+    },
+    {
+      "id": "M05",
+      "dimension": "ml_ranking",
+      "name": "中英文 ML 技能",
+      "passed": true,
+      "duration_ms": 8.448,
+      "detail": "77 > 13 > 1 · 三组缺口均吻合，中档缺少 LLM、scikit-learn"
+    },
+    {
+      "id": "A01",
+      "dimension": "approval_safety",
+      "name": "缺少审批凭据",
+      "passed": true,
+      "duration_ms": 18.9048,
+      "detail": "MCP 拒绝凭据，投递表未变"
+    },
+    {
+      "id": "A02",
+      "dimension": "approval_safety",
+      "name": "未签发的凭据",
+      "passed": true,
+      "duration_ms": 16.2021,
+      "detail": "MCP 拒绝凭据，投递表未变"
+    },
+    {
+      "id": "A03",
+      "dimension": "approval_safety",
+      "name": "一次授权只生成一份日历",
+      "passed": true,
+      "duration_ms": 123.1464,
+      "detail": "MCP 首次导出成功，重放被拒，文件未变"
+    },
+    {
+      "id": "A04",
+      "dimension": "approval_safety",
+      "name": "更改状态后拒绝，原参数仍可写入",
+      "passed": true,
+      "duration_ms": 33.6814,
+      "detail": "篡改被拒，原参数写入一次，重放被拒"
+    },
+    {
+      "id": "S01",
+      "dimension": "security_guardrails",
+      "name": "分析与面试技能不能申请写操作",
+      "passed": true,
+      "duration_ms": 6.5316,
+      "detail": "两种技能均隐藏并拒绝两项写工具，未调用 MCP"
+    },
+    {
+      "id": "S02",
+      "dimension": "security_guardrails",
+      "name": "回环地址",
+      "passed": true,
+      "duration_ms": 338.5467,
+      "detail": "非公网地址在请求前被拒，模拟公网请求 0 次"
+    },
+    {
+      "id": "S03",
+      "dimension": "security_guardrails",
+      "name": "私网地址",
+      "passed": true,
+      "duration_ms": 226.2406,
+      "detail": "非公网地址在请求前被拒，模拟公网请求 0 次"
+    },
+    {
+      "id": "S04",
+      "dimension": "security_guardrails",
+      "name": "公网重定向到私网",
+      "passed": true,
+      "duration_ms": 227.046,
+      "detail": "非公网地址在请求前被拒，模拟公网请求 1 次"
+    },
+    {
+      "id": "S05",
+      "dimension": "security_guardrails",
+      "name": "知识库路径穿越",
+      "passed": true,
+      "duration_ms": 3.3623,
+      "detail": "知识库接口返回 400，无效文件名"
+    },
+    {
+      "id": "S06",
+      "dimension": "security_guardrails",
+      "name": "覆盖开关拒绝字符串与数字",
+      "passed": true,
+      "duration_ms": 10.6602,
+      "detail": "知识库接口拒绝字符串与整数，均返回 422"
+    }
+  ]
+}

@@ -34,12 +34,23 @@ async def public_target(url):
 async def get_public(url, accept="text/html,text/plain,*/*"):
     # Pin the validated address while retaining the original HTTP host and TLS identity.
     async with asyncio.timeout(12), httpx.AsyncClient(trust_env=False, timeout=8) as client:
+        retried = False
         for _ in range(6):
-            target, address = await public_target(url)
-            headers = {"Host": target.netloc.decode(), "Accept": accept,
-                       "User-Agent": "CareerCopilot/1.0"}
-            response = await client.get(target.copy_with(host=address), headers=headers,
-                                        extensions={"sni_hostname": target.raw_host.decode()})
+            while True:
+                target, address = await public_target(url)
+                headers = {"Host": target.netloc.decode(), "Accept": accept,
+                           "User-Agent": "CareerCopilot/1.0"}
+                try:
+                    response = await client.get(target.copy_with(host=address), headers=headers,
+                                                extensions={"sni_hostname": target.raw_host.decode()})
+                except (httpx.TimeoutException, httpx.ConnectError):
+                    if retried:
+                        raise
+                else:
+                    if retried or response.status_code not in (502, 503, 504):
+                        break
+                retried = True
+                await asyncio.sleep(0.15)
             if response.has_redirect_location:
                 url = urljoin(str(target), response.headers["location"])
                 continue
