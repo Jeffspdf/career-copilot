@@ -10,6 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from backend.config import DATA
 from backend.mcp_server.fetch import fetch_github_repo, fetch_jd_url, fetch_public_job_board
 from backend.mcp_server.job_sources import search_bigtech_jobs as _search_bigtech_jobs
+from backend.mcp_server.repo_scanner import inspect_local_repo as _inspect_local_repo
 from backend.storage.db import Repository
 
 server = MCPServer("career-copilot", log_level="WARNING")
@@ -101,6 +102,12 @@ def export_interview_ics(company: str, role: str, start_time_iso: str, duration_
     filename = f"interview-{uid}.ics"
     (directory / filename).write_bytes(b"".join(part + b"\r\n" for line in lines for part in fold(line)))
     return {"filename": filename, "download_url": f"/api/exports/{filename}"}
+
+
+@server.tool()
+def inspect_local_repo(repo_path: str, focus: str = "") -> dict[str, Any]:
+    """只读扫描本地项目，根据源码和依赖证据生成 STAR 简历骨架与面试追问。focus 可指定侧重点。"""
+    return _inspect_local_repo(repo_path, focus)
 
 
 if __name__ == "__main__":

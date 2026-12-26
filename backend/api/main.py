@@ -19,6 +19,7 @@ from backend.config import Config, ROOT
 from backend.mcp_server.client import connect_mcp
 from backend.mcp_server.fetch import fetch_jd_url
 from backend.mcp_server.job_sources import COMPANIES, search_bigtech_jobs
+from backend.mcp_server.repo_scanner import inspect_local_repo
 from backend.rag_memory.ocr import (
     ALLOWED_IMAGE_EXTENSIONS,
     MAX_IMAGE_BYTES,
@@ -60,6 +61,15 @@ class UrlImport(BaseModel):
     url: str = Field(pattern=r"\S")
     filename: str = ""
     category: str = "notes"
+    overwrite: StrictBool = False
+
+
+class LocalRepoImport(BaseModel):
+    repo_path: str
+    filename: str = ""
+    focus: str = ""
+    category: Literal["notes", "resume", "jd"] = "notes"
+    save_to_knowledge: StrictBool = True
     overwrite: StrictBool = False
 
 
@@ -183,6 +193,20 @@ def create_app(root: Path = ROOT):
             repo.set_category(body.filename, body.category)
             rag.refresh()
             return next(d for d in rag.items() if d["filename"] == body.filename)
+
+    @app.post("/api/knowledge/import-local-repo")
+    def import_local_repo(body: LocalRepoImport):
+        analysis = inspect_local_repo(body.repo_path, body.focus)
+        if analysis["status"] != "ok":
+            raise HTTPException(400, analysis["reason"])
+        item = None
+        if body.save_to_knowledge:
+            filename = body.filename.strip() or f"repo_{analysis['repo_name']}_面经.md"
+            if not filename.lower().endswith(".md"):
+                filename += ".md"
+            item = upload(Document(filename=filename, content=analysis["markdown_report"],
+                                   category=body.category, overwrite=body.overwrite))
+        return {"analysis": analysis, "item": item}
 
     @app.post("/api/knowledge/import-image")
     async def import_image(

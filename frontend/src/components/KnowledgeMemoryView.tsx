@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Brain, CheckCircle2, FileText, Globe, Image as ImageIcon, Trash2, Upload } from 'lucide-react';
+import { Brain, CheckCircle2, FileText, FolderGit2, Globe, Image as ImageIcon, MessageSquare, Trash2, Upload } from 'lucide-react';
 import { ApiError, api } from '../api';
 import type { KnowledgeItem, WeaknessItem } from '../types';
 
-type ImportMode = 'image' | 'url' | 'text';
+type ImportMode = 'image' | 'repo' | 'url' | 'text';
 
-export function KnowledgeMemoryView() {
+interface KnowledgeMemoryViewProps {
+  onStartRepoInterview?: (repoName: string, filename: string) => void;
+}
+
+export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryViewProps) {
   const [docs, setDocs] = useState<KnowledgeItem[]>([]);
   const [weaknesses, setWeaknesses] = useState<WeaknessItem[]>([]);
   const [importMode, setImportMode] = useState<ImportMode>('image');
@@ -19,6 +23,9 @@ export function KnowledgeMemoryView() {
   const [useVisionLlm, setUseVisionLlm] = useState(false);
 
   const [webUrl, setWebUrl] = useState('');
+  const [repoPath, setRepoPath] = useState('');
+  const [repoFocus, setRepoFocus] = useState('');
+  const [lastImportedRepo, setLastImportedRepo] = useState<{ repoName: string; filename: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -31,6 +38,8 @@ export function KnowledgeMemoryView() {
     file?: File;
     useVisionLlm?: boolean;
     url?: string;
+    repoPath?: string;
+    repoFocus?: string;
   } | null>(null);
 
   const loadAll = async () => {
@@ -115,6 +124,24 @@ export function KnowledgeMemoryView() {
         setFilename('');
         setPendingOverwrite(null);
         setStatusMsg(`已识别并入库 ${res.item.filename}（${res.ocr_engine === 'vision_llm' ? '视觉模型' : '本机 Windows OCR'}）`);
+      } else if (payload.kind === 'repo' && payload.repoPath) {
+        const res = await api.importLocalRepoKnowledge({
+          repo_path: payload.repoPath,
+          filename: payload.filename || undefined,
+          focus: payload.repoFocus || undefined,
+          category: payload.category,
+          save_to_knowledge: true,
+          overwrite,
+        });
+        setRepoPath('');
+        setRepoFocus('');
+        setFilename('');
+        setPendingOverwrite(null);
+        const savedName = res.item?.filename || payload.filename;
+        setLastImportedRepo({ repoName: res.analysis.repo_name, filename: savedName });
+        setStatusMsg(
+          `已扫描 ${res.analysis.repo_name}（${res.analysis.total_files_scanned} 个文件，识别 ${res.analysis.frameworks.slice(0, 4).join(' / ') || '源码结构'}）并生成面经库 ${savedName}`,
+        );
       } else if (payload.kind === 'url' && payload.url) {
         const res = await api.importUrlKnowledge({
           url: payload.url,
@@ -168,6 +195,15 @@ export function KnowledgeMemoryView() {
         category,
         useVisionLlm,
       });
+    } else if (importMode === 'repo') {
+      if (!repoPath.trim()) return;
+      await executeImport({
+        kind: 'repo',
+        repoPath: repoPath.trim(),
+        repoFocus: repoFocus.trim(),
+        filename: cleanName,
+        category,
+      });
     } else if (importMode === 'url') {
       if (!webUrl.trim()) return;
       await executeImport({
@@ -211,7 +247,22 @@ export function KnowledgeMemoryView() {
         <h1 className="page-title">知识库与记忆</h1>
       </div>
 
-      {statusMsg && <div className="banner success">{statusMsg}</div>}
+      {statusMsg && (
+        <div className="banner success">
+          <span>{statusMsg}</span>
+          {lastImportedRepo && onStartRepoInterview && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '5px 12px', fontSize: 12 }}
+              onClick={() => onStartRepoInterview(lastImportedRepo.repoName, lastImportedRepo.filename)}
+            >
+              <MessageSquare size={12} />
+              立即模拟面试
+            </button>
+          )}
+        </div>
+      )}
       {error && <div className="banner error">{error}</div>}
       {pendingOverwrite && (
         <div className="banner info">
@@ -251,6 +302,14 @@ export function KnowledgeMemoryView() {
                 >
                   <ImageIcon size={13} />
                   截图识字
+                </button>
+                <button
+                  type="button"
+                  className={`nav-pill ${importMode === 'repo' ? 'active' : ''}`}
+                  onClick={() => setImportMode('repo')}
+                >
+                  <FolderGit2 size={13} />
+                  本地项目
                 </button>
                 <button
                   type="button"
@@ -342,6 +401,30 @@ export function KnowledgeMemoryView() {
               </div>
             )}
 
+            {importMode === 'repo' && (
+              <div className="stack-sm" style={{ gap: 12 }}>
+                <div className="field">
+                  <label>本机项目目录路径</label>
+                  <input
+                    className="input mono"
+                    value={repoPath}
+                    onChange={(e) => setRepoPath(e.target.value)}
+                    placeholder="例如：C:\Users\23076\Desktop\learning-mall"
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>重点深挖方向（可选）</label>
+                  <input
+                    className="input"
+                    value={repoFocus}
+                    onChange={(e) => setRepoFocus(e.target.value)}
+                    placeholder="例如：高并发、Redis 缓存、数据库事务、微服务"
+                  />
+                </div>
+              </div>
+            )}
+
             {importMode === 'url' && (
               <div className="field">
                 <label>公开面经或岗位链接</label>
@@ -376,6 +459,7 @@ export function KnowledgeMemoryView() {
                 disabled={
                   submitting ||
                   (importMode === 'image' && !imageFile) ||
+                  (importMode === 'repo' && !repoPath.trim()) ||
                   (importMode === 'url' && !webUrl.trim())
                 }
               >
@@ -383,9 +467,11 @@ export function KnowledgeMemoryView() {
                   ? '处理中...'
                   : importMode === 'image'
                     ? '识别并入库'
-                    : importMode === 'url'
-                      ? '抓取并入库'
-                      : '保存入库'}
+                    : importMode === 'repo'
+                      ? '扫描并生成面经入库'
+                      : importMode === 'url'
+                        ? '抓取并入库'
+                        : '保存入库'}
               </button>
             </div>
           </form>

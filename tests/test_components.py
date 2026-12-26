@@ -54,7 +54,8 @@ async def test_stdio_protocol_and_tools(tmp_path):
     async with connect_mcp(db, tmp_path) as client:
         assert list(client.tools) == [
             "fetch_jd_url", "fetch_public_job_board", "fetch_github_repo", "search_bigtech_jobs",
-            "score_resume_jd", "list_applications", "upsert_application", "export_interview_ics"]
+            "score_resume_jd", "list_applications", "upsert_application", "export_interview_ics",
+            "inspect_local_repo"]
         assert (await client.call("list_applications"))["items"] == []
         args = dict(company="星河", role="研发", status="已投递")
         with pytest.raises(RuntimeError, match="审批凭据"):

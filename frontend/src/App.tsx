@@ -260,6 +260,21 @@ export function App() {
     void handleSend(prompt, targetMode, newThread);
   };
 
+  const launchFromRepo = (repoName: string, filename: string) => {
+    const newThread = makeId();
+    setThreadId(newThread);
+    setMessages([]);
+    setTelemetry(createEmptyTelemetry());
+    setPendingApproval(null);
+    setMode('mock-interviewer');
+    setActiveTab('workspace');
+    void handleSend(
+      `请你担任一线大厂研发面试官，结合知识库中刚生成的项目资料《${filename}》（项目：${repoName}），围绕它的真实架构与核心代码向我提出第一个深度追问问题。`,
+      'mock-interviewer',
+      newThread,
+    );
+  };
+
   return (
     <div className="app-shell">
       <TopNav
@@ -284,7 +299,7 @@ export function App() {
           />
           <InspectorPanel
             telemetry={telemetry}
-            mcpToolsCount={health?.mcp_tools.length || 8}
+            mcpToolsCount={health?.mcp_tools.length || 9}
           />
         </main>
       )}
@@ -297,7 +312,9 @@ export function App() {
       )}
 
       {activeTab === 'applications' && <ApplicationsView />}
-      {activeTab === 'knowledge' && <KnowledgeMemoryView />}
+      {activeTab === 'knowledge' && (
+        <KnowledgeMemoryView onStartRepoInterview={launchFromRepo} />
+      )}
       {activeTab === 'settings' && <SettingsView onSettingsUpdated={refreshHealth} />}
 
       <QuickStartModal open={guideOpen} onClose={() => setGuideOpen(false)} />

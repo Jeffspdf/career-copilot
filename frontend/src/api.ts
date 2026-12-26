@@ -102,6 +102,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  importLocalRepoKnowledge: (payload: {
+    repo_path: string;
+    filename?: string;
+    focus?: string;
+    category?: string;
+    save_to_knowledge?: boolean;
+    overwrite?: boolean;
+  }) =>
+    jsonRequest<{
+      analysis: {
+        status: string;
+        repo_name: string;
+        total_files_scanned: number;
+        frameworks: string[];
+        languages: Record<string, number>;
+        markdown_report: string;
+      };
+      item: KnowledgeItem | null;
+    }>('/api/knowledge/import-local-repo', {
+      method: 'POST',
+      body: JSON.stringify({
+        category: 'notes',
+        save_to_knowledge: true,
+        overwrite: false,
+        ...payload,
+      }),
+    }),
   deleteKnowledge: (filename: string) =>
     jsonRequest<{ deleted: boolean }>(`/api/knowledge/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
