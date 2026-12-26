@@ -1,0 +1,184 @@
+export type AgentMode = 'auto' | 'jd-analyzer' | 'mock-interviewer' | 'app-tracker';
+
+export type NavTab = 'workspace' | 'applications' | 'knowledge' | 'settings';
+
+export interface HealthResponse {
+  status: string;
+  llm_configured: boolean;
+  demo_mode: boolean;
+  model: string;
+  mcp_tools: string[];
+  skills_loaded: string[];
+  knowledge_count: number;
+}
+
+export interface SettingsResponse {
+  api_base_url: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  model: string;
+  temperature: number;
+  demo_mode: boolean;
+}
+
+export interface SettingsUpdate {
+  api_base_url?: string;
+  api_key?: string;
+  model?: string;
+  temperature?: number;
+  demo_mode?: boolean;
+}
+
+export interface ApplicationItem {
+  id: number;
+  company: string;
+  role: string;
+  status: string;
+  jd_url: string;
+  match_score: number | null;
+  next_interview_at: string;
+  notes: string;
+  updated_at: string;
+}
+
+export interface KnowledgeItem {
+  filename: string;
+  category: string;
+  size_bytes: number;
+  updated_at: string;
+  preview: string;
+}
+
+export interface WeaknessItem {
+  id: number;
+  topic: string;
+  severity: string;
+  note: string;
+  count: number;
+  updated_at: string;
+}
+
+export interface SkillItem {
+  name: string;
+  title: string;
+  description: string;
+  triggers: string[];
+  path: string;
+}
+
+export interface TraceSummary {
+  trace_id: string;
+  thread_id: string;
+  mode: string;
+  skill_name: string;
+  total_duration_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  status: string;
+  created_at: string;
+}
+
+export interface NodeEventData {
+  node: string;
+  status: 'running' | 'completed' | 'interrupted' | 'error';
+  duration_ms?: number;
+  summary?: string;
+}
+
+export interface SkillEventData {
+  name: string;
+  title: string;
+  description: string;
+  path: string;
+}
+
+export interface RagHit {
+  source: string;
+  chunk_id: string;
+  score: number;
+  snippet: string;
+}
+
+export interface ToolEventData {
+  tool_name: string;
+  via: string;
+  status: 'running' | 'completed' | 'error';
+  duration_ms?: number;
+  arguments?: Record<string, unknown>;
+  result_preview?: string;
+  structured_result?: Record<string, unknown>;
+}
+
+export interface MlScoreData {
+  score: number;
+  matched_skills: string[];
+  missing_skills: string[];
+  feature_breakdown?: Record<string, number>;
+  explanation?: string;
+}
+
+export interface MemoryEventData {
+  action: 'read' | 'write';
+  items: Array<{
+    id?: number;
+    topic: string;
+    severity?: string;
+    note?: string;
+  }>;
+}
+
+export interface ApprovalRequest {
+  approval_id: string;
+  thread_id: string;
+  action_type: string;
+  summary: string;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface TraceMetrics {
+  trace_id: string;
+  total_duration_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  estimated_cost_cny: number | null;
+  is_demo: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  isError?: boolean;
+  errorCode?: string;
+}
+
+export interface TelemetryState {
+  traceId: string | null;
+  nodes: Record<string, NodeEventData>;
+  activeSkill: SkillEventData | null;
+  ragQuery: string | null;
+  ragHits: RagHit[];
+  tools: ToolEventData[];
+  mlScore: MlScoreData | null;
+  memoryEvents: MemoryEventData[];
+  metrics: TraceMetrics | null;
+}
+
+export interface SseEvent {
+  type:
+    | 'run_start'
+    | 'node'
+    | 'skill'
+    | 'rag'
+    | 'tool'
+    | 'ml_score'
+    | 'memory'
+    | 'approval_required'
+    | 'token'
+    | 'trace'
+    | 'error'
+    | 'done';
+  data: Record<string, unknown>;
+}

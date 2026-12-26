@@ -56,7 +56,7 @@
   "demo_mode": false
 }
 ```
-持久化到本地 `.env` 并立即生效，返回同 `GET /api/settings` 结构。
+持久化到本地 `.env` 并立即生效，返回同 `GET /api/settings` 结构；当 `api_base_url` 发生变更且未同时传入新 `api_key` 时，自动清空已保存的旧密钥（并覆盖系统环境变量）以防凭证泄露。
 
 ### 3.3 对话流 `POST /api/chat/stream`（`text/event-stream`）
 - 请求体：
@@ -81,7 +81,7 @@
   - `memory`: `{action, items: [{id, topic, severity, note}]}`
   - `approval_required`: `{approval_id, thread_id, action_type, summary, tool_name, arguments}`
   - `token`: `{content}`
-  - `trace`: `{trace_id, total_duration_ms, prompt_tokens, completion_tokens, estimated_cost_cny, is_demo}`
+  - `trace`: `{trace_id, total_duration_ms, prompt_tokens, completion_tokens, estimated_cost_cny: number | null, is_demo}`（未知模型费率时返回 `null`）
   - `error`: `{code, message}`
   - `done`: `{thread_id, interrupted}`
 
@@ -105,7 +105,7 @@
 
 ### 3.6 知识库管理 `/api/knowledge`
 - `GET /api/knowledge` -> `{"items": [{filename, category, size_bytes, updated_at, preview}]}`
-- `POST /api/knowledge` -> 支持 JSON `{filename, content, category}`，写入 `data/knowledge/` 并立即刷新 RAG 索引，返回新条目
+- `POST /api/knowledge` -> 支持 JSON `{filename, content, category, overwrite?: StrictBool}`，同名文件存在且未显式传入 `overwrite: true` 时返回 `409`，确认覆盖后写入 `data/knowledge/` 并立即刷新 RAG 索引，返回新条目
 - `DELETE /api/knowledge/{filename}` -> 删除文件（防路径穿越）并刷新索引
 
 ### 3.7 长期记忆 / Skills / Traces
