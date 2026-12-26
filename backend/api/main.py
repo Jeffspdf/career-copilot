@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from threading import Lock
 from typing import Literal
@@ -17,8 +18,8 @@ from pydantic import BaseModel, Field, StrictBool
 from backend.agent.graph import Agent
 from backend.config import Config, ROOT
 from backend.mcp_server.client import connect_mcp
-from backend.mcp_server.fetch import fetch_jd_url
-from backend.mcp_server.job_sources import COMPANIES, search_bigtech_jobs
+from backend.mcp_server.fetch import fetch_jd_url, validate_public_url
+from backend.mcp_server.job_sources import COMPANIES, custom_company, search_bigtech_jobs
 from backend.mcp_server.repo_scanner import inspect_local_repo
 from backend.rag_memory.ocr import (
     ALLOWED_IMAGE_EXTENSIONS,
@@ -26,7 +27,7 @@ from backend.rag_memory.ocr import (
     extract_text_vision_llm,
     extract_text_windows_ocr,
 )
-from backend.rag_memory.rag import HybridRAG
+from backend.rag_memory.rag import HybridRAG, category_for
 from backend.skills.loader import SkillLoader
 from backend.storage.db import Repository
 
@@ -48,6 +49,11 @@ class Application(BaseModel):
     match_score: float | None = Field(None, ge=0, le=100)
     next_interview_at: str = ""
     notes: str = ""
+
+
+class JobSource(BaseModel):
+    name: str
+    portal_url: str
 
 
 class Document(BaseModel):
@@ -182,6 +188,17 @@ def create_app(root: Path = ROOT):
     def documents():
         return {"items": app.state.rag.items()}
 
+    @app.get("/api/knowledge/{filename}")
+    def get_document(filename: str):
+        path = safe_file(knowledge, filename, {".md", ".txt"})
+        with app.state.rag.lock:
+            if not path.is_file():
+                raise HTTPException(404, "文档不存在")
+            stat = path.stat()
+            return dict(filename=filename, category=repo.categories().get(filename, category_for(filename)),
+                        content=path.read_bytes().decode("utf-8-sig"), size_bytes=stat.st_size,
+                        updated_at=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat())
+
     @app.post("/api/knowledge")
     def upload(body: Document):
         path = safe_file(knowledge, body.filename, {".md", ".txt"})
@@ -279,9 +296,32 @@ def create_app(root: Path = ROOT):
             item = next(d for d in rag.items() if d["filename"] == target_name)
         return {"item": item}
 
+    def custom_companies():
+        return [custom_company(row) for row in repo.custom_job_sources()]
+
     @app.get("/api/jobs/companies")
     def job_companies():
-        return {"items": COMPANIES}
+        return {"items": [c | {"custom": False} for c in COMPANIES] + custom_companies()}
+
+    @app.post("/api/jobs/custom-sources")
+    def add_job_source(body: JobSource):
+        name, url = body.name.strip(), body.portal_url.strip()
+        if not name:
+            raise HTTPException(400, "公司名称不能为空")
+        try:
+            validate_public_url(url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if any(c["name"] == name for c in COMPANIES):
+            raise HTTPException(409, "公司已存在")
+        try:
+            return custom_company(repo.add_job_source(name, url))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "公司已存在") from exc
+
+    @app.delete("/api/jobs/custom-sources/{source_id}")
+    def delete_job_source(source_id: int):
+        return remove("custom_job_sources", source_id)
 
     @app.get("/api/jobs/search")
     async def jobs_search(
@@ -292,7 +332,8 @@ def create_app(root: Path = ROOT):
         selected = None if not companies or companies.strip().lower() == "all" else [
             c.strip().lower() for c in companies.split(",") if c.strip()
         ]
-        return await search_bigtech_jobs(selected, keyword=keyword, limit_per_company=limit)
+        return await search_bigtech_jobs(selected, keyword=keyword, limit_per_company=limit,
+                                         custom_sources=custom_companies())
 
     @app.delete("/api/knowledge/{filename}")
     def delete_document(filename: str):

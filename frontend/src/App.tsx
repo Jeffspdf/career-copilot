@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, streamApproval, streamChat } from './api';
 import { ApplicationsView } from './components/ApplicationsView';
 import { ChatWorkspace } from './components/ChatWorkspace';
@@ -10,20 +10,13 @@ import { SettingsView } from './components/SettingsView';
 import { TopNav } from './components/TopNav';
 import type {
   AgentMode,
-  ApprovalRequest,
   BigTechJob,
   ChatMessage,
+  ChatSession,
   HealthResponse,
-  MemoryEventData,
-  MlScoreData,
   NavTab,
-  NodeEventData,
-  RagHit,
-  SkillEventData,
   SseEvent,
   TelemetryState,
-  ToolEventData,
-  TraceMetrics,
 } from './types';
 
 function createEmptyTelemetry(): TelemetryState {
@@ -52,17 +45,127 @@ function formatNow() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+const HISTORY_KEY = 'career-copilot.sessions.v1';
+
+function newSession(mode: AgentMode = 'auto'): ChatSession {
+  return {
+    id: makeId(), title: '', mode, updatedAt: Date.now(),
+    messages: [], telemetry: createEmptyTelemetry(), pendingApproval: null,
+  };
+}
+
+function settleSession(session: ChatSession): ChatSession {
+  const { telemetry } = session;
+  const nodes = { ...telemetry.nodes };
+  for (const node of Object.values(nodes)) {
+    if (node.status === 'running') {
+      nodes[node.node] = { ...node, status: 'interrupted', summary: '已中断' };
+    }
+  }
+  return {
+    ...session,
+    messages: session.messages.filter(m => m.content),
+    telemetry: { ...telemetry, nodes },
+  };
+}
+
+function loadHistory(): ChatSession[] {
+  try {
+    const saved: ChatSession[] = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    const sessions = saved.filter(s => s?.id && s.telemetry?.nodes && s.messages?.length).map(settleSession);
+    if (sessions.length) return sessions;
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+  return [newSession()];
+}
+
+function applyEvent(session: ChatSession, assistantId: string, event: SseEvent): ChatSession {
+  const { type, data } = event;
+  const t = session.telemetry;
+  let telemetry: TelemetryState;
+  switch (type) {
+    case 'run_start':
+      telemetry = { ...t, traceId: data.trace_id };
+      break;
+    case 'node':
+      telemetry = { ...t, nodes: { ...t.nodes, [data.node]: data } };
+      break;
+    case 'skill':
+      telemetry = { ...t, activeSkill: data };
+      break;
+    case 'rag':
+      telemetry = { ...t, ragQuery: data.query, ragHits: data.hits };
+      break;
+    case 'tool': {
+      const tools = [...t.tools];
+      const index = tools.findIndex(tool => tool.tool_name === data.tool_name && tool.status === 'running');
+      tools[index < 0 ? tools.length : index] = data;
+      telemetry = { ...t, tools };
+      break;
+    }
+    case 'ml_score':
+      telemetry = { ...t, mlScore: data };
+      break;
+    case 'memory':
+      telemetry = { ...t, memoryEvents: [...t.memoryEvents, data] };
+      break;
+    case 'trace':
+      telemetry = { ...t, metrics: data };
+      break;
+    case 'approval_required':
+      return { ...session, pendingApproval: data };
+    case 'token':
+    case 'error':
+      return {
+        ...session,
+        messages: session.messages.map(m => {
+          if (m.id !== assistantId) return m;
+          if (type === 'token') return { ...m, content: m.content + data.content };
+          return {
+            ...m, isError: true, errorCode: data.code,
+            content: [m.content, data.message].filter(Boolean).join('\n\n'),
+          };
+        }),
+      };
+    case 'done': {
+      const reply = session.messages.find(m => m.id === assistantId);
+      const retry = reply?.isError && reply.errorCode !== 'INVALID_APPROVAL';
+      return data.interrupted || retry ? session : { ...session, pendingApproval: null };
+    }
+  }
+  return { ...session, telemetry };
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('workspace');
   const [guideOpen, setGuideOpen] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
 
-  const [threadId, setThreadId] = useState<string>(() => makeId());
-  const [mode, setMode] = useState<AgentMode>('auto');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [telemetry, setTelemetry] = useState<TelemetryState>(() => createEmptyTelemetry());
-  const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
+  const [sessions, setSessions] = useState(loadHistory);
+  const [current] = sessions;
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const active = useRef<{ threadId: string; runId: string; controller: AbortController } | null>(null);
+
+  useEffect(() => {
+    const save = () => {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(sessions.filter(s => s.messages.length)));
+        setStorageError(false);
+      } catch {
+        setStorageError(true);
+      }
+    };
+    if (!isStreaming) return save();
+    const timer = window.setTimeout(save, 300);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [sessions, isStreaming]);
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -81,197 +184,104 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeTab]);
 
-  const applySseEvent = useCallback((assistantId: string, evt: SseEvent) => {
-    const data = evt.data || {};
-    switch (evt.type) {
-      case 'run_start':
-        setTelemetry((prev) => ({
-          ...prev,
-          traceId: String(data.trace_id || prev.traceId || ''),
-        }));
-        break;
-      case 'node': {
-        const nodeEvt = data as unknown as NodeEventData;
-        setTelemetry((prev) => ({
-          ...prev,
-          nodes: { ...prev.nodes, [nodeEvt.node]: nodeEvt },
-        }));
-        break;
-      }
-      case 'skill':
-        setTelemetry((prev) => ({
-          ...prev,
-          activeSkill: data as unknown as SkillEventData,
-        }));
-        break;
-      case 'rag':
-        setTelemetry((prev) => ({
-          ...prev,
-          ragQuery: String(data.query || ''),
-          ragHits: (data.hits as RagHit[]) || [],
-        }));
-        break;
-      case 'tool': {
-        const toolEvt = data as unknown as ToolEventData;
-        setTelemetry((prev) => {
-          const existingIdx = prev.tools.findIndex(
-            (t) => t.tool_name === toolEvt.tool_name && t.status === 'running',
-          );
-          if (existingIdx >= 0) {
-            const next = [...prev.tools];
-            next[existingIdx] = toolEvt;
-            return { ...prev, tools: next };
-          }
-          return { ...prev, tools: [...prev.tools, toolEvt] };
-        });
-        break;
-      }
-      case 'ml_score':
-        setTelemetry((prev) => ({ ...prev, mlScore: data as unknown as MlScoreData }));
-        break;
-      case 'memory':
-        setTelemetry((prev) => ({
-          ...prev,
-          memoryEvents: [...prev.memoryEvents, data as unknown as MemoryEventData],
-        }));
-        break;
-      case 'approval_required':
-        setPendingApproval(data as unknown as ApprovalRequest);
-        break;
-      case 'token': {
-        const chunk = String(data.content || '');
-        if (!chunk) return;
-        setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + chunk } : m)),
-        );
-        break;
-      }
-      case 'trace':
-        setTelemetry((prev) => ({ ...prev, metrics: data as unknown as TraceMetrics }));
-        break;
-      case 'error': {
-        const errMsg = String(data.message || '执行失败');
-        const errCode = typeof data.code === 'string' ? data.code : undefined;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  content: m.content ? `${m.content}\n\n**提示**：${errMsg}` : errMsg,
-                  isError: true,
-                  errorCode: errCode,
-                }
-              : m,
-          ),
-        );
-        break;
-      }
-      case 'done':
-        if (!data.interrupted) {
-          setPendingApproval(null);
-        }
-        break;
-    }
-  }, []);
+  const updateSession = (id: string, update: (s: ChatSession) => ChatSession) => {
+    setSessions(prev => prev.map(s => s.id === id ? update(s) : s));
+  };
 
-  const handleSend = async (text: string, overrideMode?: AgentMode, overrideThreadId?: string) => {
-    const activeMode = overrideMode || mode;
-    const targetThread = overrideThreadId || threadId;
-    const userMsg: ChatMessage = {
-      id: makeId(),
-      role: 'user',
-      content: text,
-      timestamp: formatNow(),
-    };
-    const assistantId = makeId();
-    const assistantMsg: ChatMessage = {
-      id: assistantId,
-      role: 'assistant',
-      content: '',
-      timestamp: formatNow(),
-    };
+  const stop = () => {
+    const run = active.current;
+    if (!run) return;
+    active.current = null;
+    run.controller.abort();
+    updateSession(run.threadId, settleSession);
+    setIsStreaming(false);
+  };
 
-    setMessages((prev) => [...prev, userMsg, assistantMsg]);
-    setTelemetry(createEmptyTelemetry());
-    setPendingApproval(null);
+  const switchSession = (session: ChatSession) => {
+    if (session.id === current.id) return;
+    stop();
+    setSessions(prev => [session, ...prev.filter(s => s.id !== session.id && s.messages.length)]);
+  };
+
+  const deleteSession = (id: string) => {
+    if (id === current.id) stop();
+    const empty = newSession(current.mode);
+    setSessions(prev => {
+      const remaining = prev.filter(s => s.id !== id);
+      return remaining.length ? remaining : [empty];
+    });
+  };
+
+  const runStream = async (
+    threadId: string,
+    request: (onEvent: (event: SseEvent) => void, signal: AbortSignal) => Promise<void>,
+  ) => {
+    const runId = makeId();
+    const controller = new AbortController();
+    active.current = { threadId, runId, controller };
+    const isCurrent = () => active.current?.runId === runId && active.current.threadId === threadId;
+    const onEvent = (event: SseEvent) => {
+      if (isCurrent()) updateSession(threadId, s => applyEvent(s, runId, event));
+    };
+    const reply: ChatMessage = { id: runId, role: 'assistant', content: '', timestamp: formatNow() };
+    const updatedAt = Date.now();
+    updateSession(threadId, s => ({ ...s, updatedAt, messages: [...s.messages, reply] }));
     setIsStreaming(true);
-
     try {
-      await streamChat(
-        { thread_id: targetThread, message: text, mode: activeMode },
-        (evt) => applySseEvent(assistantId, evt),
-      );
+      await request(onEvent, controller.signal);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '连接后端失败';
-      setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, content: msg, isError: true } : m)),
-      );
+      if (!controller.signal.aborted) {
+        const message = err instanceof TypeError ? '连接中断，回复未完成'
+          : err instanceof Error ? err.message : '连接后端失败';
+        onEvent({ type: 'error', data: { message } });
+      }
     } finally {
-      setIsStreaming(false);
+      if (isCurrent()) {
+        active.current = null;
+        updateSession(threadId, settleSession);
+        setIsStreaming(false);
+      }
     }
   };
 
-  const handleApprove = async (approved: boolean) => {
-    if (!pendingApproval) return;
-    const approval = pendingApproval;
-    const assistantId = makeId();
-    setPendingApproval(null);
-    setMessages((prev) => [
-      ...prev,
-      { id: assistantId, role: 'assistant', content: '', timestamp: formatNow() },
-    ]);
-    setIsStreaming(true);
-
-    try {
-      await streamApproval(
-        { thread_id: approval.thread_id, approval_id: approval.approval_id, approved },
-        (evt) => applySseEvent(assistantId, evt),
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '恢复审批流程失败';
-      setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, content: msg, isError: true } : m)),
-      );
-    } finally {
-      setIsStreaming(false);
-    }
+  const handleSend = (text: string, mode = current.mode, threadId = current.id) => {
+    if (active.current) return;
+    const message: ChatMessage = { id: makeId(), role: 'user', content: text, timestamp: formatNow() };
+    updateSession(threadId, s => ({
+      ...s, mode, title: s.title || text.slice(0, 36),
+      messages: [...s.messages, message], telemetry: createEmptyTelemetry(),
+    }));
+    void runStream(threadId, (onEvent, signal) =>
+      streamChat({ thread_id: threadId, message: text, mode }, onEvent, signal));
   };
 
-  const handleNewChat = () => {
-    setThreadId(makeId());
-    setMessages([]);
-    setTelemetry(createEmptyTelemetry());
-    setPendingApproval(null);
+  const handleApprove = (approved: boolean) => {
+    const approval = current.pendingApproval;
+    if (!approval || active.current) return;
+    void runStream(current.id, (onEvent, signal) =>
+      streamApproval({ thread_id: current.id, approval_id: approval.approval_id, approved }, onEvent, signal));
+  };
+
+  const launch = (prompt: string, mode: AgentMode) => {
+    const session = newSession(mode);
+    switchSession(session);
+    setActiveTab('workspace');
+    handleSend(prompt, mode, session.id);
   };
 
   const launchFromJob = (job: BigTechJob, targetMode: AgentMode) => {
-    const newThread = makeId();
-    setThreadId(newThread);
-    setMessages([]);
-    setTelemetry(createEmptyTelemetry());
-    setPendingApproval(null);
-    setMode(targetMode);
-    setActiveTab('workspace');
     const jdBody = [job.description, job.requirement].filter(Boolean).join('\n');
     const prompt =
       targetMode === 'jd-analyzer'
-        ? `请结合我的简历分析以下岗位并做 ML 匹配打分：\n公司：${job.company}\n岗位：${job.title}（${job.city}）\nJD：${jdBody || job.title}`
+        ? `请结合我的简历分析以下岗位并做 ML 匹配打分：\n公司：${job.company}\n岗位：${job.title}${job.city ? `（${job.city}）` : ''}\nJD：${jdBody || job.title}`
         : `请你担任 ${job.company}「${job.title}」技术一面面试官，结合我的简历和岗位要求（${(jdBody || job.title).slice(0, 400)}），向我提出第一个核心面试问题。`;
-    void handleSend(prompt, targetMode, newThread);
+    launch(prompt, targetMode);
   };
 
   const launchFromRepo = (repoName: string, filename: string) => {
-    const newThread = makeId();
-    setThreadId(newThread);
-    setMessages([]);
-    setTelemetry(createEmptyTelemetry());
-    setPendingApproval(null);
-    setMode('mock-interviewer');
-    setActiveTab('workspace');
-    void handleSend(
-      `请你担任一线大厂研发面试官，结合知识库中刚生成的项目资料《${filename}》（项目：${repoName}），围绕它的真实架构与核心代码向我提出第一个深度追问问题。`,
+    launch(
+      `请你担任技术面试官，结合知识库中刚生成的项目资料《${filename}》（项目：${repoName}），围绕它的真实架构与核心代码向我提出第一个深度追问问题。`,
       'mock-interviewer',
-      newThread,
     );
   };
 
@@ -281,26 +291,30 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         health={health}
-        onNewChat={handleNewChat}
+        onNewChat={() => switchSession(newSession(current.mode))}
         onOpenGuide={() => setGuideOpen(true)}
       />
 
       {activeTab === 'workspace' && (
-        <main className="workspace-container">
+        <main className={`workspace-container${inspectorOpen ? '' : ' focused'}`}>
           <ChatWorkspace
-            messages={messages}
-            mode={mode}
-            onModeChange={setMode}
+            key={current.id}
+            sessions={sessions}
+            onSwitch={switchSession}
+            onDelete={deleteSession}
+            storageError={storageError}
+            inspectorOpen={inspectorOpen}
+            onToggleInspector={() => setInspectorOpen(open => !open)}
+            onModeChange={mode => updateSession(current.id, s => ({ ...s, mode }))}
             isStreaming={isStreaming}
-            pendingApproval={pendingApproval}
+            onStop={stop}
             onSend={handleSend}
             onApprove={handleApprove}
             onOpenSettings={() => setActiveTab('settings')}
           />
-          <InspectorPanel
-            telemetry={telemetry}
-            mcpToolsCount={health?.mcp_tools.length || 9}
-          />
+          {inspectorOpen && (
+            <InspectorPanel telemetry={current.telemetry} mcpToolsCount={health?.mcp_tools.length || 9} />
+          )}
         </main>
       )}
 

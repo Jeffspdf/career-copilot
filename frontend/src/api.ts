@@ -5,6 +5,7 @@ import type {
   EvalResponse,
   HealthResponse,
   JobsSearchResponse,
+  KnowledgeDocument,
   KnowledgeItem,
   SettingsResponse,
   SettingsUpdate,
@@ -65,6 +66,8 @@ export const api = {
     }),
 
   getKnowledge: () => jsonRequest<{ items: KnowledgeItem[] }>('/api/knowledge'),
+  getDocument: (filename: string, signal: AbortSignal) =>
+    jsonRequest<KnowledgeDocument>(`/api/knowledge/${encodeURIComponent(filename)}`, { signal }),
   uploadKnowledge: (payload: {
     filename: string;
     content: string;
@@ -135,12 +138,18 @@ export const api = {
     }),
 
   getJobCompanies: () => jsonRequest<{ items: BigTechCompany[] }>('/api/jobs/companies'),
-  searchBigTechJobs: (params: { companies?: string; keyword?: string; limit?: number }) => {
+  addJobSource: (name: string, portal_url: string) =>
+    jsonRequest<BigTechCompany>('/api/jobs/custom-sources', {
+      method: 'POST', body: JSON.stringify({ name, portal_url }),
+    }),
+  deleteJobSource: (id: number) =>
+    jsonRequest<{ deleted: boolean; id: number }>(`/api/jobs/custom-sources/${id}`, { method: 'DELETE' }),
+  searchBigTechJobs: (params: { companies?: string; keyword?: string; limit?: number }, signal?: AbortSignal) => {
     const q = new URLSearchParams();
     if (params.companies) q.set('companies', params.companies);
     if (params.keyword) q.set('keyword', params.keyword);
     if (params.limit) q.set('limit', String(params.limit));
-    return jsonRequest<JobsSearchResponse>(`/api/jobs/search?${q.toString()}`);
+    return jsonRequest<JobsSearchResponse>(`/api/jobs/search?${q.toString()}`, { signal });
   },
 
   getMemory: (userId = 'default') =>
@@ -153,6 +162,59 @@ export const api = {
   getLatestEval: () => jsonRequest<EvalResponse>('/api/eval/latest'),
   runEval: () => jsonRequest<EvalResponse>('/api/eval/run', { method: 'POST' }),
 };
+
+function parseFrame(frame: string): SseEvent | null {
+  const lines = frame.split(/\r?\n/).filter((line) => line && !line.startsWith(':'));
+  if (!lines.length) return null;
+  const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart());
+  let event: SseEvent;
+  try {
+    event = JSON.parse(data.join('\n'));
+  } catch {
+    throw new Error('无法解析流式回复');
+  }
+  if (!validEvent(event)) throw new Error('流式事件数据异常');
+  return event;
+}
+
+function validEvent(event: SseEvent): boolean {
+  if (!event?.data || typeof event.data !== 'object' || Array.isArray(event.data)) return false;
+  const { type, data } = event;
+  const isText = (value: unknown) => typeof value === 'string';
+  switch (type) {
+    case 'run_start':
+      return isText(data.trace_id) && isText(data.thread_id);
+    case 'token':
+      return isText(data.content);
+    case 'node':
+      return isText(data.node) && ['running', 'completed', 'interrupted', 'error'].includes(data.status)
+        && (data.summary === undefined || isText(data.summary));
+    case 'skill':
+      return [data.name, data.title, data.description, data.path].every(isText);
+    case 'tool':
+      return isText(data.tool_name) && isText(data.via) && ['running', 'completed', 'error'].includes(data.status)
+        && (data.result_preview === undefined || isText(data.result_preview));
+    case 'rag':
+      return Array.isArray(data.hits) && data.hits.every(hit =>
+        typeof hit?.score === 'number' && isText(hit.source) && isText(hit.snippet));
+    case 'memory':
+      return Array.isArray(data.items) && data.items.every(item => isText(item?.topic));
+    case 'ml_score':
+      return typeof data.score === 'number' && [data.matched_skills, data.missing_skills]
+        .every(skills => Array.isArray(skills) && skills.every(isText));
+    case 'approval_required':
+      return [data.approval_id, data.thread_id, data.tool_name, data.summary].every(isText);
+    case 'trace':
+      return [data.total_duration_ms, data.prompt_tokens, data.completion_tokens].every(Number.isFinite)
+        && (data.estimated_cost_cny === null || Number.isFinite(data.estimated_cost_cny));
+    case 'error':
+      return isText(data.message) && Boolean(data.message);
+    case 'done':
+      return typeof data.interrupted === 'boolean' && isText(data.thread_id);
+    default:
+      return false;
+  }
+}
 
 async function consumeSse(
   url: string,
@@ -172,32 +234,28 @@ async function consumeSse(
   }
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   let buffer = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const parts = buffer.split('\n\n');
-    buffer = parts.pop() || '';
-
-    for (const part of parts) {
-      const lines = part.split(/\r?\n/);
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const raw = trimmed.slice(5).trim();
-        if (!raw) continue;
-        try {
-          const parsed = JSON.parse(raw) as SseEvent;
-          onEvent(parsed);
-        } catch {
-          // ignore keepalive frames
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = done ? '' : frames.pop() || '';
+      for (const frame of frames) {
+        const event = parseFrame(frame);
+        if (!event) continue;
+        if ('thread_id' in event.data && event.data.thread_id !== body.thread_id) {
+          throw new Error('流式回复与当前会话不匹配');
         }
+        onEvent(event);
+        if (event.type === 'done') return;
       }
+      if (done) throw new Error('连接中断，回复未完成');
     }
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 }
 

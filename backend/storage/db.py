@@ -69,6 +69,9 @@ class Repository:
                     status TEXT NOT NULL, created_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS knowledge_categories(
                     filename TEXT PRIMARY KEY, category TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS custom_job_sources(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+                    portal_url TEXT NOT NULL, created_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS approvals(
                     approval_id TEXT PRIMARY KEY, tool_name TEXT NOT NULL,
                     payload_hash TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0,
@@ -78,6 +81,13 @@ class Repository:
     def rows(self, query, args=()):
         with self.connect() as db:
             return [dict(row) for row in db.execute(query, args)]
+
+    def custom_job_sources(self):
+        return self.rows("SELECT id,name,portal_url FROM custom_job_sources ORDER BY id")
+
+    def add_job_source(self, name, portal_url):
+        return self.rows("""INSERT INTO custom_job_sources(name,portal_url,created_at)
+            VALUES(?,?,?) RETURNING id,name,portal_url""", (name, portal_url, now()))[0]
 
     def list_applications(self, status=""):
         return self.rows("""SELECT * FROM applications WHERE ?='' OR status=?
@@ -118,7 +128,7 @@ class Repository:
             RETURNING id,topic,severity,note""", (user_id, topic, note, now()))[0]
 
     def delete(self, table, row_id):
-        if table not in ("applications", "user_memory"):
+        if table not in ("applications", "user_memory", "custom_job_sources"):
             raise ValueError(table)
         with self.connect() as db:
             return bool(db.execute(f"DELETE FROM {table} WHERE id=?", (row_id,)).rowcount)

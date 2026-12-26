@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { ArrowUp, Check, ShieldAlert, X } from 'lucide-react';
-import type { AgentMode, ApprovalRequest, ChatMessage } from '../types';
+import { ArrowUp, Check, History, PanelRightClose, PanelRightOpen, ShieldAlert, Square, Trash2, X } from 'lucide-react';
+import type { AgentMode, ChatSession } from '../types';
+import { CopyButton, Markdown } from './Markdown';
 
 interface ChatWorkspaceProps {
-  messages: ChatMessage[];
-  mode: AgentMode;
+  sessions: ChatSession[];
+  onSwitch: (session: ChatSession) => void;
+  onDelete: (id: string) => void;
+  storageError: boolean;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
   onModeChange: (mode: AgentMode) => void;
   isStreaming: boolean;
-  pendingApproval: ApprovalRequest | null;
+  onStop: () => void;
   onSend: (text: string, overrideMode?: AgentMode) => void;
   onApprove: (approved: boolean) => void;
   onOpenSettings: () => void;
@@ -38,7 +41,7 @@ const STARTERS: Array<{
     title: '开启技术一面模拟面试',
     desc: '结合简历与面经逐题追问，自动记薄弱点',
     mode: 'mock-interviewer',
-    prompt: '请你现在担任一线大厂研发一面面试官，结合我的简历和面经，向我提出第一个核心面试问题。',
+    prompt: '请你现在担任技术一面面试官，结合我的简历和面经，向我提出第一个核心面试问题。',
   },
   {
     title: '登记投递并导出日历',
@@ -55,21 +58,45 @@ const STARTERS: Array<{
 ];
 
 export function ChatWorkspace({
-  messages,
-  mode,
+  sessions,
+  onSwitch,
+  onDelete,
+  storageError,
+  inspectorOpen,
+  onToggleInspector,
   onModeChange,
   isStreaming,
-  pendingApproval,
+  onStop,
   onSend,
   onApprove,
   onOpenSettings,
 }: ChatWorkspaceProps) {
+  const [{ messages, mode, pendingApproval }] = sessions;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const history = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!historyOpen) return;
+    const dismiss = (e: PointerEvent) => {
+      if (e.target instanceof Node && !history.current?.contains(e.target)) setHistoryOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHistoryOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [historyOpen]);
+
   const [input, setInput] = useState('');
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (messages.length > 0 || pendingApproval) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const panel = scrollRef.current;
+      if (panel) panel.scrollTop = panel.scrollHeight;
     }
   }, [messages, pendingApproval]);
 
@@ -95,9 +122,39 @@ export function ChatWorkspace({
             </button>
           ))}
         </div>
+        <div className="workspace-actions">
+          <div ref={history}>
+            <button type="button" className="btn btn-ghost" aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen(open => !open)} title="历史会话" aria-label="历史会话">
+              <History size={15} /><span>历史会话</span>
+            </button>
+            {historyOpen && (
+              <div className="history-menu">
+                {sessions.every(s => !s.messages.length) && <span className="tiny muted">暂无会话</span>}
+                {sessions.filter(s => s.messages.length).map(s => (
+                  <div key={s.id} className="history-row" aria-current={s.id === sessions[0].id}>
+                    <button type="button" onClick={() => { setHistoryOpen(false); onSwitch(s); }}>
+                      <span>{s.title}</span>
+                      <time>{new Date(s.updatedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</time>
+                    </button>
+                    <button type="button" aria-label={`删除会话 ${s.title}`} onClick={() => onDelete(s.id)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <button type="button" className="btn btn-ghost" onClick={onToggleInspector}
+            aria-expanded={inspectorOpen} aria-label={inspectorOpen ? '收起透视面板' : '展开透视面板'}
+            title={inspectorOpen ? '收起透视面板' : '展开透视面板'}>
+            {inspectorOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+          </button>
+        </div>
       </div>
 
-      <div className="chat-scroll">
+      {storageError && <div className="banner error" role="alert">无法保存本地会话</div>}
+      <div className="chat-scroll" ref={scrollRef}>
         {messages.length === 0 ? (
           <div className="hero-empty">
             <h1 className="hero-title">准备下一次技术面试。</h1>
@@ -109,10 +166,7 @@ export function ChatWorkspace({
                   type="button"
                   className="starter-card"
                   disabled={isStreaming}
-                  onClick={() => {
-                    onModeChange(item.mode);
-                    onSend(item.prompt, item.mode);
-                  }}
+                  onClick={() => onSend(item.prompt, item.mode)}
                 >
                   <span className="starter-title">{item.title}</span>
                   <span className="starter-desc">{item.desc}</span>
@@ -126,16 +180,15 @@ export function ChatWorkspace({
               <div className="msg-meta">
                 <span>{msg.role === 'user' ? '你' : 'CareerCopilot'}</span>
                 <span>{msg.timestamp}</span>
+                {msg.role === 'assistant' && msg.content && <CopyButton getText={() => msg.content} />}
               </div>
               {msg.role === 'user' ? (
                 <div className="msg-bubble-user">{msg.content}</div>
               ) : (
                 <div className={`msg-bubble-assistant ${msg.isError ? 'error' : ''}`}>
-                  <div className="markdown-body">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {msg.content || (isStreaming ? '正在编排工作流...' : '')}
-                    </ReactMarkdown>
-                  </div>
+                  {msg.content ? <Markdown content={msg.content} /> : (
+                    <span className="thinking" role="status">思考中…</span>
+                  )}
                   {msg.errorCode === 'LLM_NOT_CONFIGURED' && (
                     <div style={{ marginTop: 12 }}>
                       <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
@@ -149,7 +202,7 @@ export function ChatWorkspace({
           ))
         )}
 
-        {pendingApproval && (
+        {pendingApproval && !isStreaming && (
           <div className="approval-sheet" role="alertdialog" aria-label="人工确认审批">
             <div className="approval-head">
               <span className="approval-badge">
@@ -166,7 +219,6 @@ export function ChatWorkspace({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={isStreaming}
                 onClick={() => onApprove(true)}
               >
                 <Check size={14} />
@@ -175,7 +227,6 @@ export function ChatWorkspace({
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={isStreaming}
                 onClick={() => onApprove(false)}
               >
                 <X size={14} />
@@ -184,8 +235,6 @@ export function ChatWorkspace({
             </div>
           </div>
         )}
-
-        <div ref={bottomRef} />
       </div>
 
       <div className="composer-wrap">
@@ -198,22 +247,22 @@ export function ChatWorkspace({
             disabled={isStreaming || Boolean(pendingApproval)}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 handleSubmit();
               }
             }}
           />
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: 38, height: 38, padding: 0, borderRadius: '50%' }}
-            disabled={!input.trim() || isStreaming || Boolean(pendingApproval)}
-            onClick={handleSubmit}
-            aria-label="发送"
-          >
-            <ArrowUp size={17} strokeWidth={2.2} />
-          </button>
+          {isStreaming ? (
+            <button type="button" className="btn btn-secondary stop-btn" onClick={onStop}>
+              <Square size={11} fill="currentColor" />停止生成
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary send-btn"
+              disabled={!input.trim() || Boolean(pendingApproval)} onClick={handleSubmit} aria-label="发送">
+              <ArrowUp size={17} strokeWidth={2.2} />
+            </button>
+          )}
         </div>
       </div>
     </section>

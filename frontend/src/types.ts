@@ -49,6 +49,10 @@ export interface KnowledgeItem {
   preview: string;
 }
 
+export interface KnowledgeDocument extends Omit<KnowledgeItem, 'preview'> {
+  content: string;
+}
+
 export interface WeaknessItem {
   id: number;
   topic: string;
@@ -70,6 +74,8 @@ export interface BigTechCompany {
   key: string;
   name: string;
   portal_url: string;
+  custom: boolean;
+  id?: number;
 }
 
 export interface BigTechJob {
@@ -226,19 +232,26 @@ export interface TelemetryState {
   metrics: TraceMetrics | null;
 }
 
-export interface SseEvent {
-  type:
-    | 'run_start'
-    | 'node'
-    | 'skill'
-    | 'rag'
-    | 'tool'
-    | 'ml_score'
-    | 'memory'
-    | 'approval_required'
-    | 'token'
-    | 'trace'
-    | 'error'
-    | 'done';
-  data: Record<string, unknown>;
+export interface ChatSession {
+  id: string;
+  title: string;
+  mode: AgentMode;
+  updatedAt: number;
+  messages: ChatMessage[];
+  telemetry: TelemetryState;
+  pendingApproval: ApprovalRequest | null;
 }
+
+export type SseEvent =
+  | { type: 'run_start'; data: { trace_id: string; thread_id: string; mode: AgentMode } }
+  | { type: 'node'; data: NodeEventData }
+  | { type: 'skill'; data: SkillEventData }
+  | { type: 'rag'; data: { query: string; hits: RagHit[] } }
+  | { type: 'tool'; data: ToolEventData }
+  | { type: 'ml_score'; data: MlScoreData }
+  | { type: 'memory'; data: MemoryEventData }
+  | { type: 'approval_required'; data: ApprovalRequest }
+  | { type: 'token'; data: { content: string } }
+  | { type: 'trace'; data: TraceMetrics }
+  | { type: 'error'; data: { message: string; code?: string } }
+  | { type: 'done'; data: { thread_id: string; interrupted: boolean } };

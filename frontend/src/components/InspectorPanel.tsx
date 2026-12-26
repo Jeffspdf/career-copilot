@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
 import {
+  ChevronDown,
+  History,
   Activity,
   Brain,
   Cpu,
@@ -8,7 +11,8 @@ import {
   Layers,
   Wrench,
 } from 'lucide-react';
-import type { TelemetryState } from '../types';
+import { api } from '../api';
+import type { TelemetryState, TraceSummary } from '../types';
 
 interface InspectorPanelProps {
   telemetry: TelemetryState;
@@ -311,6 +315,46 @@ export function InspectorPanel({ telemetry, mcpToolsCount }: InspectorPanelProps
           )}
         </section>
       )}
+      <TraceHistory />
     </aside>
+  );
+}
+
+function TraceHistory() {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<TraceSummary[]>([]);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    setMessage('加载中…');
+    api.getTraces(10).then(result => {
+      if (!current) return;
+      setItems(result.items);
+      setMessage(result.items.length ? '' : '暂无记录');
+    }).catch(() => {
+      if (current) setMessage('无法读取历史记录');
+    });
+    return () => { current = false; };
+  }, [open]);
+
+  return (
+    <section className="inspector-card">
+      <button type="button" className="trace-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+        <History size={14} />历史 Trace<ChevronDown size={14} />
+      </button>
+      {open && (
+        <div className="trace-list">
+          {message ? <span className="muted">{message}</span> : items.map(item => (
+            <div key={item.trace_id} className="trace-row">
+              <span>{item.skill_name || item.mode}</span>
+              <span className="muted">{item.status}</span>
+              <span className="muted">{item.total_duration_ms} ms · {item.prompt_tokens + item.completion_tokens} Tokens</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

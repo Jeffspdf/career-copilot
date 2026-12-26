@@ -18,15 +18,45 @@ def fallback(url, reason, hint="请直接粘贴 JD 正文。"):
     return dict(status="fallback_required", url=url, reason=str(reason), hint=hint)
 
 
-async def public_target(url):
-    target = httpx.URL(url)
+def _public_address(ip):
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def _http_target(url: str) -> httpx.URL:
+    try:
+        target = httpx.URL(url)
+    except httpx.InvalidURL as exc:
+        raise ValueError("无效的官网链接") from exc
     if target.scheme not in ("http", "https") or not target.host or target.userinfo or "\\" in url:
         raise ValueError("仅支持公开 HTTP(S) 地址")
+    return target
+
+
+def validate_public_url(url: str) -> None:
+    target = _http_target(url)
+    if target.port == 0 or any(c.isspace() for c in url):
+        raise ValueError("无效的官网链接")
+    host = target.raw_host.decode("ascii").removesuffix(".").lower()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        if (len(labels) < 2 or len(host) > 253 or labels[-1] in {"local", "localhost", "internal", "lan"}
+                or re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1])
+                or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in labels)):
+            raise ValueError("请输入公网域名")
+    else:
+        if not _public_address(address):
+            raise ValueError("拒绝访问本机或非公网地址")
+
+
+async def public_target(url):
+    target = _http_target(url)
     host = target.raw_host.decode("ascii")
     infos = await asyncio.get_running_loop().getaddrinfo(
         host, target.port or (443 if target.scheme == "https" else 80), type=socket.SOCK_STREAM)
     addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in addresses):
+    if not addresses or not all(map(_public_address, addresses)):
         raise ValueError("拒绝访问本机或非公网地址")
     return target, str(addresses[0])
 

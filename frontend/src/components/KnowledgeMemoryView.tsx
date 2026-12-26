@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Brain, CheckCircle2, FileText, FolderGit2, Globe, Image as ImageIcon, MessageSquare, Trash2, Upload } from 'lucide-react';
+import { Brain, CheckCircle2, FileText, FolderGit2, Globe, Image as ImageIcon, MessageSquare, Trash2, Upload, X } from 'lucide-react';
 import { ApiError, api } from '../api';
-import type { KnowledgeItem, WeaknessItem } from '../types';
+import { Markdown } from './Markdown';
+import { Modal } from './Modal';
+import type { KnowledgeDocument, KnowledgeItem, WeaknessItem } from '../types';
 
 type ImportMode = 'image' | 'repo' | 'url' | 'text';
 
@@ -10,6 +12,7 @@ interface KnowledgeMemoryViewProps {
 }
 
 export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryViewProps) {
+  const [preview, setPreview] = useState<string | null>(null);
   const [docs, setDocs] = useState<KnowledgeItem[]>([]);
   const [weaknesses, setWeaknesses] = useState<WeaknessItem[]>([]);
   const [importMode, setImportMode] = useState<ImportMode>('image');
@@ -73,6 +76,7 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
   // Support direct Ctrl+V clipboard screenshot paste anywhere in this view
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (preview) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
@@ -88,7 +92,7 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [filename]);
+  }, [filename, preview]);
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -487,14 +491,14 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
                   className="card-subtle"
                   style={{ padding: '14px 16px', display: 'flex', justifyContent: 'space-between', gap: 14 }}
                 >
-                  <div style={{ minWidth: 0 }}>
+                  <button type="button" className="doc-link" onClick={() => setPreview(doc.filename)}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                       <FileText size={14} />
                       <span className="mono" style={{ fontWeight: 600, fontSize: 13 }}>{doc.filename}</span>
                       <span className="chip">{Math.max(1, Math.round(doc.size_bytes / 1024))} KB</span>
                     </div>
                     <div className="tiny muted" style={{ lineHeight: 1.5 }}>{doc.preview}</div>
-                  </div>
+                  </button>
                   <button
                     type="button"
                     className="btn btn-ghost"
@@ -550,6 +554,72 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
           </div>
         </section>
       </div>
+      {preview && (
+        <DocumentModal filename={preview} onClose={() => setPreview(null)}
+          onSaved={item => setDocs(prev => prev.map(doc => doc.filename === item.filename ? item : doc))} />
+      )}
     </main>
+  );
+}
+
+function DocumentModal({ filename, onClose, onSaved }: {
+  filename: string;
+  onClose: () => void;
+  onSaved: (item: KnowledgeItem) => void;
+}) {
+  const [doc, setDoc] = useState<KnowledgeDocument | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getDocument(filename, controller.signal).then(setDoc).catch(err => {
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '无法读取文档');
+    });
+    return () => controller.abort();
+  }, [filename]);
+
+  const save = async () => {
+    if (!doc || draft === null) return;
+    setSaving(true);
+    setError('');
+    try {
+      const item = await api.uploadKnowledge({ filename, content: draft, category: doc.category, overwrite: true });
+      onSaved(item);
+      setDoc({ ...item, content: draft });
+      setDraft(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal label={filename} onClose={onClose}>
+      <div className="modal-header doc-header">
+        <h2>{filename}</h2>
+        {doc && (draft === null ? (
+          <button type="button" className="btn btn-secondary" onClick={() => setDraft(doc.content)}>编辑</button>
+        ) : (
+          <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
+            {saving ? '保存中…' : '保存'}
+          </button>
+        ))}
+        <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}><X size={16} /></button>
+      </div>
+      <div className="modal-body doc-body">
+        {error && <div className="banner error" role="alert">{error}</div>}
+        {!doc ? !error && '加载中…' : draft !== null ? (
+          <textarea autoFocus className="textarea mono" aria-label="文档正文" disabled={saving}
+            value={draft} onChange={e => setDraft(e.target.value)} />
+        ) : filename.toLowerCase().endsWith('.md') ? (
+          <Markdown content={doc.content} />
+        ) : (
+          <div className="doc-text">{doc.content}</div>
+        )}
+      </div>
+    </Modal>
   );
 }

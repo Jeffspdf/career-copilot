@@ -4,6 +4,8 @@ from typing import Any
 
 import httpx
 
+from backend.mcp_server.fetch import fetch_public_job_board
+
 COMPANIES: list[dict[str, str]] = [
     {"key": "bytedance", "name": "字节跳动", "portal_url": "https://jobs.bytedance.com/campus/position"},
     {"key": "alibaba", "name": "阿里巴巴", "portal_url": "https://talent.alibaba.com/campus/position-list"},
@@ -338,36 +340,42 @@ FETCHERS = {
 }
 
 
+def custom_company(row: dict) -> dict:
+    return row | {"key": f"custom-{row['id']}", "custom": True}
+
+
 async def search_bigtech_jobs(
     companies: list[str] | None = None,
     keyword: str = "",
     limit_per_company: int = 6,
+    custom_sources: list[dict] | None = None,
 ) -> dict[str, Any]:
-    selected = [c for c in (companies or []) if c in FETCHERS] or list(FETCHERS.keys())
+    available = COMPANY_MAP | {c["key"]: c for c in custom_sources or []}
+    selected = [c for c in (companies or []) if c in available] or list(available)
     limit = max(1, min(limit_per_company, 15))
 
     async def run_one(key: str):
-        meta = COMPANY_MAP[key]
+        meta = available[key]
+        source = dict(company=meta["name"], company_key=key, portal_url=meta["portal_url"])
+        error = ""
+        jobs = []
         try:
-            async with httpx.AsyncClient(timeout=12, headers=HEADERS, follow_redirects=True) as client:
-                jobs = await FETCHERS[key](client, keyword, limit)
-            return jobs, {
-                "company": meta["name"],
-                "company_key": key,
-                "portal_url": meta["portal_url"],
-                "status": "ok",
-                "count": len(jobs),
-                "error": "",
-            }
+            if key in FETCHERS:
+                async with httpx.AsyncClient(timeout=12, headers=HEADERS, follow_redirects=True) as client:
+                    jobs = await FETCHERS[key](client, keyword, limit)
+            else:
+                board = await fetch_public_job_board(meta["portal_url"], keyword=keyword, limit=limit)
+                if board["status"] != "ok":
+                    error = (board.get("reason") or "无法读取岗位列表")[:100]
+                else:
+                    jobs = [
+                        dict(**source, id=f"{key}:{item['url']}", title=item["title"], url=item["url"],
+                             category="", city="", department="", recruit_type="", description="", requirement="")
+                        for item in board["items"]
+                    ]
         except Exception as exc:
-            return [], {
-                "company": meta["name"],
-                "company_key": key,
-                "portal_url": meta["portal_url"],
-                "status": "error",
-                "count": 0,
-                "error": f"拉取失败（{type(exc).__name__}）",
-            }
+            error = f"拉取失败（{type(exc).__name__}）"
+        return jobs, dict(**source, status="error" if error else "ok", count=len(jobs), error=error)
 
     results = await asyncio.gather(*(run_one(k) for k in selected))
     all_items: list[dict[str, Any]] = []

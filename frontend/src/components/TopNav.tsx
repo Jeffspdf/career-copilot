@@ -20,7 +20,7 @@ interface TopNavProps {
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Sparkles }> = [
   { id: 'workspace', label: '工作台', icon: Sparkles },
-  { id: 'jobs', label: '大厂岗位', icon: Building2 },
+  { id: 'jobs', label: '职位搜索', icon: Building2 },
   { id: 'applications', label: '投递看板', icon: Briefcase },
   { id: 'knowledge', label: '知识库', icon: BookOpen },
   { id: 'settings', label: '设置', icon: Settings },

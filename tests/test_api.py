@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessageChunk
 from backend.agent import graph
 from backend.api.main import create_app
 from backend.config import Config
+from backend.mcp_server import job_sources
 
 TRACK = "帮我记录一条投递：公司“字节跳动-抖音财经”，岗位“AI全栈开发实习生”，状态“一面待进行”，面试时间 2026-12-30T14:00:00，并导出面试日历。"
 
@@ -121,6 +122,83 @@ def test_knowledge_and_paths(client, workspace):
         data={"filename": "hack.md", "category": "notes"},
     )
     assert bad_img.status_code == 400
+
+
+def test_knowledge_full_text(client, workspace):
+    path = "/api/knowledge"
+    for name in ("面经.md", "原文.txt"):
+        body = dict(filename=name, category="jd", content="# 标题\r\n" + "正文" * 180)
+        saved = client.post(path, json=body).json()
+        url = f"{path}/{name}"
+        assert client.get(url).json() == body | {
+            "size_bytes": len(body["content"].encode()), "updated_at": saved["updated_at"]}
+        assert client.delete(url).is_success
+        assert client.get(url).status_code == 404
+    outside = workspace / "data" / "outside.md"
+    outside.write_text("private")
+    try:
+        for name in ("..%5Coutside.md", "..%2Foutside.md", "C%3Aoutside.md", "file.exe"):
+            assert client.get(f"{path}/{name}").status_code in (400, 404)
+    finally:
+        outside.unlink()
+
+
+def test_custom_job_sources(client):
+    path = "/api/jobs/custom-sources"
+    payload = dict(name="示例公司", portal_url="https://jobs.example.com/open")
+    assert client.post(path, json=payload | {"name": "  "}).status_code == 400
+    for url in ("ftp://example.com", "https://", "http://localhost", "http://10.0.0.1",
+                "http://127.0.0.1", "http://[::1]", "http://169.254.169.254", "http://intranet",
+                "https://user:password@example.com", "http://bad host.com", "https://example.org:0/jobs"):
+        assert client.post(path, json=payload | {"portal_url": url}).status_code == 400
+    assert client.post(path, json=payload | {"name": "腾讯"}).status_code == 409
+    added = client.post(path, json=payload).json()
+    assert client.post(path, json=payload | {"name": " 示例公司 "}).status_code == 409
+    companies = client.get("/api/jobs/companies").json()["items"]
+    assert len(companies) == 7 and all(c["custom"] is False for c in companies[:6])
+    assert companies[-1] == added and added["custom"] is True and added["key"]
+    url = f"{path}/{added['id']}"
+    assert client.delete(url).json() == {"deleted": True, "id": added["id"]}
+    assert client.delete(url).status_code == 404
+    public = client.post(path, json=payload | {"portal_url": "https://8.8.8.8/jobs"})
+    assert public.is_success
+    assert client.delete(f"{path}/{public.json()['id']}").is_success
+
+
+def test_mixed_job_search(client, monkeypatch):
+    path = "/api/jobs/custom-sources"
+    companies = [client.post(path, json=dict(name=name, portal_url=f"https://{name}.example.com")).json()
+                 for name in ("jobs", "limited", "offline")]
+    calls = []
+
+    async def board(url, *, keyword, limit):
+        calls.append((url, keyword, limit))
+        if "limited" in url:
+            return dict(status="fallback_required", reason="需要登录")
+        if "offline" in url:
+            raise TimeoutError
+        return dict(status="ok", items=[dict(title="前端开发", url=url + "/1")])
+
+    async def builtin(client, keyword, limit):
+        return [{"title": "前端实习"}]
+
+    monkeypatch.setattr(job_sources, "fetch_public_job_board", board)
+    for key in job_sources.FETCHERS:
+        monkeypatch.setitem(job_sources.FETCHERS, key, builtin)
+    try:
+        result = client.get("/api/jobs/search?keyword=前端&limit=3").json()
+        assert len(result["items"]) == 7
+        assert sorted(calls) == sorted((c["portal_url"], "前端", 3) for c in companies)
+        assert result["items"][-1]["company_key"] == companies[0]["key"]
+        assert result["sources"][-2]["error"] == "需要登录"
+        for source, company in zip(result["sources"][-2:], companies[1:]):
+            assert source["status"] == "error" and source["error"]
+            assert source["count"] == 0 and source["portal_url"] == company["portal_url"]
+        single = client.get("/api/jobs/search", params={"companies": companies[0]["key"]}).json()
+        assert len(single["sources"]) == 1 and single["items"] == result["items"][-1:]
+    finally:
+        for company in companies:
+            client.delete(f"{path}/{company['id']}")
 
 
 def test_jd_graph_and_trace(demo, workspace):
