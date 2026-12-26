@@ -50,7 +50,10 @@ def test_health_cors_and_skills(client):
     assert res.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
     health = res.json()
     assert health["status"] == "ok" and health["knowledge_count"] == 3
-    assert len(health["mcp_tools"]) == 7
+    assert len(health["mcp_tools"]) == 8
+    companies = client.get("/api/jobs/companies").json()["items"]
+    assert len(companies) == 6 and {c["key"] for c in companies} == {
+        "bytedance", "alibaba", "tencent", "baidu", "meituan", "jd"}
     skills = client.get("/api/skills").json()["items"]
     assert set(health["skills_loaded"]) == {s["name"] for s in skills}
     assert all(set(s) == {"name", "title", "description", "triggers", "path"} for s in skills)
@@ -111,6 +114,12 @@ def test_knowledge_and_paths(client, workspace):
         for traversal in ("..%5C", "..%2F", "C%3A"):
             assert method(prefix + traversal + "outside" + suffix).status_code in (400, 404)
     assert not (workspace / "data" / "outside.md").exists()
+    bad_img = client.post(
+        "/api/knowledge/import-image",
+        files={"file": ("hack.exe", b"123", "application/octet-stream")},
+        data={"filename": "hack.md", "category": "notes"},
+    )
+    assert bad_img.status_code == 400
 
 
 def test_jd_graph_and_trace(demo, workspace):

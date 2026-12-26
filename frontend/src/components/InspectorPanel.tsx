@@ -101,7 +101,7 @@ export function InspectorPanel({ telemetry, mcpToolsCount }: InspectorPanelProps
             <div className="tiny mono muted">{telemetry.activeSkill.path}</div>
           </div>
         ) : (
-          <div className="tiny muted">发送消息后，Router 将自动匹配并按需加载对应 SKILL.md。</div>
+          <div className="tiny muted">待路由</div>
         )}
       </section>
 
@@ -174,7 +174,7 @@ export function InspectorPanel({ telemetry, mcpToolsCount }: InspectorPanelProps
         </h3>
 
         {telemetry.tools.length === 0 ? (
-          <div className="tiny muted">本轮暂未调用 MCP 工具。</div>
+          <div className="tiny muted">暂无调用</div>
         ) : (
           <div className="stack-sm">
             {telemetry.tools.map((t, idx) => {
@@ -226,7 +226,7 @@ export function InspectorPanel({ telemetry, mcpToolsCount }: InspectorPanelProps
         </h3>
 
         {telemetry.ragHits.length === 0 ? (
-          <div className="tiny muted">检索简历、面经与岗位库后将在此展示原文依据。</div>
+          <div className="tiny muted">暂无引用</div>
         ) : (
           <div className="stack-sm">
             {telemetry.ragHits.map((hit, i) => (

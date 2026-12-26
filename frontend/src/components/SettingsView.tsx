@@ -80,12 +80,7 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
   return (
     <main className="page-container">
       <div className="page-header">
-        <div>
-          <h1 className="page-title">模型设置与系统架构</h1>
-          <p className="page-subtitle">
-            支持任意 OpenAI 兼容接口；密钥仅保存在本地 .env（已加入 .gitignore），绝不回传明文。
-          </p>
-        </div>
+        <h1 className="page-title">模型设置</h1>
       </div>
 
       {feedback && <div className={`banner ${feedback.type}`}>{feedback.text}</div>}
@@ -95,7 +90,6 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
           <div style={{ fontWeight: 600, fontSize: 17, marginBottom: 14 }}>大模型连接配置</div>
 
           <div style={{ marginBottom: 18 }}>
-            <div className="tiny muted" style={{ marginBottom: 8 }}>一键填充常用国产 / OpenAI 兼容地址</div>
             <div className="chip-row">
               {PROVIDER_PRESETS.map((p) => (
                 <button
@@ -189,9 +183,9 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
               }}
             >
               <div>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>离线演示模式（Demo Mode）</div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>离线演示模式</div>
                 <div className="tiny muted" style={{ marginTop: 4 }}>
-                  暂未填 API Key 时可手动开启：依然完整运行真实的 LangGraph Workflow、Skills、MCP Server、Hybrid RAG、经典 ML 打分与人工审批断点，仅用本地确定性回复替代 LLM 生成。
+                  无 API Key 时体验完整 Workflow / MCP / RAG / ML 与审批链路
                 </div>
               </div>
               <label className="switch">

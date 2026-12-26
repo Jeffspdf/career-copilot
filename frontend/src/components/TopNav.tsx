@@ -1,7 +1,9 @@
 import {
   BookOpen,
   Briefcase,
+  Building2,
   Compass,
+  HelpCircle,
   Plus,
   Settings,
   Sparkles,
@@ -13,23 +15,25 @@ interface TopNavProps {
   onSelectTab: (tab: NavTab) => void;
   health: HealthResponse | null;
   onNewChat: () => void;
+  onOpenGuide: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Sparkles }> = [
-  { id: 'workspace', label: 'Agent 工作台', icon: Sparkles },
+  { id: 'workspace', label: '工作台', icon: Sparkles },
+  { id: 'jobs', label: '大厂岗位', icon: Building2 },
   { id: 'applications', label: '投递看板', icon: Briefcase },
-  { id: 'knowledge', label: '知识库与记忆', icon: BookOpen },
-  { id: 'settings', label: '模型设置', icon: Settings },
+  { id: 'knowledge', label: '知识库', icon: BookOpen },
+  { id: 'settings', label: '设置', icon: Settings },
 ];
 
-export function TopNav({ activeTab, onSelectTab, health, onNewChat }: TopNavProps) {
+export function TopNav({ activeTab, onSelectTab, health, onNewChat, onOpenGuide }: TopNavProps) {
   const statusMode = !health
-    ? { dot: 'warn', label: '后端未连接' }
+    ? { dot: 'warn', label: '未连接' }
     : health.llm_configured
-      ? { dot: 'ok', label: `${health.model} · MCP ${health.mcp_tools.length} 工具` }
+      ? { dot: 'ok', label: health.model }
       : health.demo_mode
-        ? { dot: 'demo', label: `离线演示模式 · MCP ${health.mcp_tools.length} 工具` }
-        : { dot: 'warn', label: '待配置 API Key' };
+        ? { dot: 'demo', label: '演示模式' }
+        : { dot: 'warn', label: '待配 Key' };
 
   return (
     <header className="topbar">
@@ -39,7 +43,6 @@ export function TopNav({ activeTab, onSelectTab, health, onNewChat }: TopNavProp
             <Compass size={16} strokeWidth={2.2} />
           </span>
           <span>CareerCopilot</span>
-          <span className="brand-sub">AI 求职与面试 Agent</span>
         </div>
 
         <nav className="segmented-nav" aria-label="主导航">
@@ -61,7 +64,7 @@ export function TopNav({ activeTab, onSelectTab, health, onNewChat }: TopNavProp
             type="button"
             className="status-chip"
             onClick={() => onSelectTab('settings')}
-            title="点击查看或配置模型与 MCP 状态"
+            title="模型与服务状态"
           >
             <span className={`status-dot ${statusMode.dot}`} />
             <span>{statusMode.label}</span>
@@ -73,6 +76,16 @@ export function TopNav({ activeTab, onSelectTab, health, onNewChat }: TopNavProp
               <span>新会话</span>
             </button>
           )}
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenGuide}
+            title="快速上手"
+            aria-label="快速上手"
+          >
+            <HelpCircle size={17} />
+          </button>
         </div>
       </div>
     </header>

@@ -1,7 +1,9 @@
 import type {
   AgentMode,
   ApplicationItem,
+  BigTechCompany,
   HealthResponse,
+  JobsSearchResponse,
   KnowledgeItem,
   SettingsResponse,
   SettingsUpdate,
@@ -19,23 +21,25 @@ export class ApiError extends Error {
   }
 }
 
+async function parseError(res: Response): Promise<ApiError> {
+  let message = `请求失败 (${res.status})`;
+  const text = await res.text().catch(() => '');
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed?.detail) message = String(parsed.detail);
+    else if (text) message = text;
+  } catch {
+    if (text) message = text;
+  }
+  return new ApiError(message, res.status);
+}
+
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
   });
-  if (!res.ok) {
-    let message = `请求失败 (${res.status})`;
-    const text = await res.text();
-    try {
-      const parsed = JSON.parse(text);
-      if (parsed?.detail) message = String(parsed.detail);
-      else if (text) message = text;
-    } catch {
-      if (text) message = text;
-    }
-    throw new ApiError(message, res.status);
-  }
+  if (!res.ok) throw await parseError(res);
   return res.json() as Promise<T>;
 }
 
@@ -70,10 +74,46 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  importImageKnowledge: async (payload: {
+    file: File;
+    filename: string;
+    category: string;
+    overwrite?: boolean;
+    useVisionLlm?: boolean;
+  }) => {
+    const form = new FormData();
+    form.append('file', payload.file);
+    form.append('filename', payload.filename);
+    form.append('category', payload.category);
+    form.append('overwrite', String(Boolean(payload.overwrite)));
+    form.append('use_vision_llm', String(Boolean(payload.useVisionLlm)));
+    const res = await fetch('/api/knowledge/import-image', { method: 'POST', body: form });
+    if (!res.ok) throw await parseError(res);
+    return res.json() as Promise<{ item: KnowledgeItem; ocr_engine: string; extracted_text: string }>;
+  },
+  importUrlKnowledge: (payload: {
+    url: string;
+    filename?: string;
+    category: string;
+    overwrite?: boolean;
+  }) =>
+    jsonRequest<{ item: KnowledgeItem }>('/api/knowledge/import-url', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   deleteKnowledge: (filename: string) =>
     jsonRequest<{ deleted: boolean }>(`/api/knowledge/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
     }),
+
+  getJobCompanies: () => jsonRequest<{ items: BigTechCompany[] }>('/api/jobs/companies'),
+  searchBigTechJobs: (params: { companies?: string; keyword?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params.companies) q.set('companies', params.companies);
+    if (params.keyword) q.set('keyword', params.keyword);
+    if (params.limit) q.set('limit', String(params.limit));
+    return jsonRequest<JobsSearchResponse>(`/api/jobs/search?${q.toString()}`);
+  },
 
   getMemory: (userId = 'default') =>
     jsonRequest<{ weaknesses: WeaknessItem[] }>(`/api/memory?user_id=${encodeURIComponent(userId)}`),
@@ -98,8 +138,7 @@ async function consumeSse(
   });
 
   if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(errText || `流式连接失败 (${res.status})`);
+    throw await parseError(res);
   }
 
   const reader = res.body.getReader();
@@ -125,7 +164,7 @@ async function consumeSse(
           const parsed = JSON.parse(raw) as SseEvent;
           onEvent(parsed);
         } catch {
-          // ignore malformed keepalive frames
+          // ignore keepalive frames
         }
       }
     }
@@ -137,12 +176,7 @@ export function streamChat(
   onEvent: (evt: SseEvent) => void,
   signal?: AbortSignal,
 ) {
-  return consumeSse(
-    '/api/chat/stream',
-    { user_id: 'default', ...params },
-    onEvent,
-    signal,
-  );
+  return consumeSse('/api/chat/stream', { user_id: 'default', ...params }, onEvent, signal);
 }
 
 export function streamApproval(

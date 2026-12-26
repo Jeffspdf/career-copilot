@@ -80,10 +80,7 @@ export function ApplicationsView() {
   return (
     <main className="page-container">
       <div className="page-header">
-        <div>
-          <h1 className="page-title">投递看板</h1>
-          <p className="page-subtitle">与 MCP 工具实时共享同一份本地 SQLite 投递库，支持对话审批写入与手动维护。</p>
-        </div>
+        <h1 className="page-title">投递看板</h1>
         <div style={{ display: 'flex', gap: 10 }}>
           <button type="button" className="btn btn-secondary" onClick={load}>
             <RefreshCw size={14} />
@@ -172,7 +169,7 @@ export function ApplicationsView() {
             {loading ? (
               <tr><td colSpan={6} className="muted">正在加载投递记录...</td></tr>
             ) : items.length === 0 ? (
-              <tr><td colSpan={6} className="muted">暂无投递记录，可点击右上角新增或在工作台通过对话录入。</td></tr>
+              <tr><td colSpan={6} className="muted">暂无投递记录</td></tr>
             ) : (
               items.map((item) => (
                 <tr key={item.id}>

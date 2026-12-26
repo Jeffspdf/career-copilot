@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -14,6 +14,14 @@ from pydantic import BaseModel, Field, StrictBool
 from backend.agent.graph import Agent
 from backend.config import Config, ROOT
 from backend.mcp_server.client import connect_mcp
+from backend.mcp_server.fetch import fetch_jd_url
+from backend.mcp_server.job_sources import COMPANIES, search_bigtech_jobs
+from backend.rag_memory.ocr import (
+    ALLOWED_IMAGE_EXTENSIONS,
+    MAX_IMAGE_BYTES,
+    extract_text_vision_llm,
+    extract_text_windows_ocr,
+)
 from backend.rag_memory.rag import HybridRAG
 from backend.skills.loader import SkillLoader
 from backend.storage.db import Repository
@@ -42,6 +50,13 @@ class Document(BaseModel):
     filename: str
     content: str
     category: str
+    overwrite: StrictBool = False
+
+
+class UrlImport(BaseModel):
+    url: str = Field(pattern=r"\S")
+    filename: str = ""
+    category: str = "notes"
     overwrite: StrictBool = False
 
 
@@ -163,6 +178,92 @@ def create_app(root: Path = ROOT):
             repo.set_category(body.filename, body.category)
             rag.refresh()
             return next(d for d in rag.items() if d["filename"] == body.filename)
+
+    @app.post("/api/knowledge/import-image")
+    async def import_image(
+        file: UploadFile = File(...),
+        filename: str = Form(""),
+        category: str = Form("notes"),
+        overwrite: bool = Form(False),
+        use_vision_llm: bool = Form(False),
+    ):
+        orig_name = file.filename or "screenshot.png"
+        suffix = Path(orig_name).suffix.lower()
+        if suffix not in ALLOWED_IMAGE_EXTENSIONS:
+            raise HTTPException(400, "仅支持 PNG / JPG / WEBP / BMP 截图文件")
+        data = await file.read()
+        if not data or len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(400, "图片为空或超过 10MB 限制")
+
+        target_name = filename.strip() or f"{Path(orig_name).stem}.md"
+        if not target_name.lower().endswith((".md", ".txt")):
+            target_name += ".md"
+        path = safe_file(knowledge, target_name, {".md", ".txt"})
+
+        if path.exists() and not overwrite:
+            raise HTTPException(409, f"文档 {target_name} 已存在，请确认是否覆盖原文件")
+
+        engine = "windows_ocr"
+        opts = config.read()
+        try:
+            if use_vision_llm and opts.api_key:
+                mime = file.content_type or "image/png"
+                extracted = await extract_text_vision_llm(data, mime, opts.api_base_url, opts.api_key, opts.model)
+                engine = "vision_llm"
+            else:
+                extracted = await extract_text_windows_ocr(data, suffix)
+        except Exception as exc:
+            raise HTTPException(422, f"截图识别失败：{exc}") from exc
+
+        if not extracted.strip():
+            raise HTTPException(422, "未从截图中识别出文字，请确认图片清晰度。")
+
+        md_content = f"# {Path(target_name).stem}\n\n> 来源：截图识别（{engine}）\n\n{extracted}\n"
+        rag = app.state.rag
+        with rag.lock:
+            if path.exists() and not overwrite:
+                raise HTTPException(409, f"文档 {target_name} 已存在，请确认是否覆盖原文件")
+            path.write_text(md_content, encoding="utf-8", newline="")
+            repo.set_category(target_name, category)
+            rag.refresh()
+            item = next(d for d in rag.items() if d["filename"] == target_name)
+        return {"item": item, "ocr_engine": engine, "extracted_text": extracted}
+
+    @app.post("/api/knowledge/import-url")
+    async def import_url(body: UrlImport):
+        result = await fetch_jd_url(body.url.strip())
+        if result.get("status") != "ok":
+            raise HTTPException(422, f"{result.get('reason', '网页抓取失败')}。{result.get('hint', '')}")
+        default_stem = re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff_-]+", "_", body.url.strip())[:48].strip("_") or "web_note"
+        target_name = body.filename.strip() or f"{default_stem}.md"
+        if not target_name.lower().endswith((".md", ".txt")):
+            target_name += ".md"
+        path = safe_file(knowledge, target_name, {".md", ".txt"})
+        md_content = f"# {Path(target_name).stem}\n\n> 来源：{body.url.strip()}\n\n{result['jd_text']}\n"
+        rag = app.state.rag
+        with rag.lock:
+            if path.exists() and not body.overwrite:
+                raise HTTPException(409, f"文档 {target_name} 已存在，请确认是否覆盖原文件")
+            path.write_text(md_content, encoding="utf-8", newline="")
+            repo.set_category(target_name, body.category)
+            rag.refresh()
+            item = next(d for d in rag.items() if d["filename"] == target_name)
+        return {"item": item}
+
+    @app.get("/api/jobs/companies")
+    def job_companies():
+        return {"items": COMPANIES}
+
+    @app.get("/api/jobs/search")
+    async def jobs_search(
+        companies: str = "all",
+        keyword: str = "",
+        limit: int = Query(6, ge=1, le=15),
+    ):
+        selected = None if not companies or companies.strip().lower() == "all" else [
+            c.strip().lower() for c in companies.split(",") if c.strip()
+        ]
+        return await search_bigtech_jobs(selected, keyword=keyword, limit_per_company=limit)
 
     @app.delete("/api/knowledge/{filename}")
     def delete_document(filename: str):

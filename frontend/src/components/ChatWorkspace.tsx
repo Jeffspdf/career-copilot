@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {
-  ArrowUp,
-  Check,
-  ShieldAlert,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { ArrowUp, Check, ShieldAlert, X } from 'lucide-react';
 import type { AgentMode, ApprovalRequest, ChatMessage } from '../types';
 
 interface ChatWorkspaceProps {
@@ -29,39 +23,34 @@ const MODES: Array<{ id: AgentMode; label: string }> = [
 ];
 
 const STARTERS: Array<{
-  tag: string;
   title: string;
   desc: string;
   mode: AgentMode;
   prompt: string;
 }> = [
   {
-    tag: 'RAG + 经典 ML',
-    title: '诊断字节财经 AI 全栈 JD',
-    desc: '结合我的简历与示例 JD，调用 scikit-learn 量化打分并定位缺口',
+    title: '诊断目标岗位 JD',
+    desc: '结合简历做 ML 匹配打分与缺口定位',
     mode: 'jd-analyzer',
     prompt: '请帮我分析知识库里字节跳动抖音财经 AI 全栈开发实习生的 JD，结合我的简历做一次 ML 匹配打分，指出缺失技能和简历改写建议。',
   },
   {
-    tag: 'ReAct + 长期 Memory',
-    title: '开启大厂一面模拟面试',
-    desc: '结合简历项目与面经库逐题深挖追问，自动记录薄弱知识点',
+    title: '开启技术一面模拟面试',
+    desc: '结合简历与面经逐题追问，自动记薄弱点',
     mode: 'mock-interviewer',
-    prompt: '请你现在担任字节财经 AI 全栈技术一面面试官，结合我的简历和面经，向我提出第一个核心面试问题。',
+    prompt: '请你现在担任一线大厂研发一面面试官，结合我的简历和面经，向我提出第一个核心面试问题。',
   },
   {
-    tag: 'MCP + 人工审批',
-    title: '登记投递并导出面试日历',
-    desc: '演示写操作安全门禁：Workflow 暂停并弹出审批卡片，确认后落库',
+    title: '登记投递并导出日历',
+    desc: '触发写操作人工审批卡片与 .ics 导出',
     mode: 'app-tracker',
     prompt: '帮我记录一条投递：公司“字节跳动-抖音财经”，岗位“AI全栈开发实习生”，状态“一面待进行”，面试时间 2026-12-30T14:00:00，并导出面试日历。',
   },
   {
-    tag: '真实外部 MCP',
-    title: '读取 GitHub 仓库准备项目追问',
-    desc: '通过 MCP 实时拉取公开仓库 README 与语言构成，定制深挖问题',
+    title: '深挖 GitHub 项目亮点',
+    desc: '通过 MCP 读取公开仓库并定制追问清单',
     mode: 'jd-analyzer',
-    prompt: '请调用 GitHub 工具读取仓库 fastapi/fastapi 的技术构成，并结合这类后端框架在 AI 全栈面试里常见的追问点给我做一份准备清单。',
+    prompt: '请调用 GitHub 工具读取仓库 fastapi/fastapi 的技术构成，并结合后端/AI全栈面试常见的项目深挖角度给我一份准备清单。',
   },
 ];
 
@@ -90,7 +79,7 @@ export function ChatWorkspace({
   };
 
   return (
-    <section className="chat-stage" aria-label="对话与模拟面试区">
+    <section className="chat-stage" aria-label="对话工作台">
       <div className="chat-topbar">
         <div className="mode-pills" role="group" aria-label="Skill 模式">
           {MODES.map((m) => (
@@ -104,21 +93,13 @@ export function ChatWorkspace({
             </button>
           ))}
         </div>
-        <span className="tiny muted">支持直接粘贴招聘官网 URL 或 GitHub 仓库地址</span>
       </div>
 
       <div className="chat-scroll">
         {messages.length === 0 ? (
           <div className="hero-empty">
-            <div className="hero-eyebrow">
-              <Sparkles size={13} />
-              Workflow · ReAct · Skills · MCP · RAG · Memory · ML
-            </div>
-            <h1 className="hero-title">把每一次准备，都变成一次真实演练。</h1>
-            <p className="hero-desc">
-              连接你的简历、面经库、公开招聘页与 GitHub 项目。右侧面板将实时透明地展示
-              Agent 的状态流转、技能加载、MCP 工具调用、经典 ML 打分与安全门禁。
-            </p>
+            <h1 className="hero-title">准备下一次技术面试。</h1>
+            <p className="hero-desc">分析岗位、模拟追问、追踪投递。</p>
             <div className="starter-grid">
               {STARTERS.map((item) => (
                 <button
@@ -131,7 +112,6 @@ export function ChatWorkspace({
                     onSend(item.prompt, item.mode);
                   }}
                 >
-                  <span className="starter-tag">{item.tag}</span>
                   <span className="starter-title">{item.title}</span>
                   <span className="starter-desc">{item.desc}</span>
                 </button>
@@ -151,13 +131,13 @@ export function ChatWorkspace({
                 <div className={`msg-bubble-assistant ${msg.isError ? 'error' : ''}`}>
                   <div className="markdown-body">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {msg.content || (isStreaming ? '正在思考并编排工具...' : '')}
+                      {msg.content || (isStreaming ? '正在编排工作流...' : '')}
                     </ReactMarkdown>
                   </div>
                   {msg.errorCode === 'LLM_NOT_CONFIGURED' && (
                     <div style={{ marginTop: 12 }}>
                       <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
-                        前往设置 API Key 或开启离线演示模式
+                        前往模型设置
                       </button>
                     </div>
                   )}
@@ -172,7 +152,7 @@ export function ChatWorkspace({
             <div className="approval-head">
               <span className="approval-badge">
                 <ShieldAlert size={14} />
-                Human-in-the-Loop · 写操作待人工审批
+                待确认写操作
               </span>
               <span className="tiny mono muted">{pendingApproval.tool_name}</span>
             </div>
@@ -188,7 +168,7 @@ export function ChatWorkspace({
                 onClick={() => onApprove(true)}
               >
                 <Check size={14} />
-                批准并执行
+                批准执行
               </button>
               <button
                 type="button"
@@ -197,7 +177,7 @@ export function ChatWorkspace({
                 onClick={() => onApprove(false)}
               >
                 <X size={14} />
-                拒绝取消
+                拒绝
               </button>
             </div>
           </div>
@@ -211,11 +191,7 @@ export function ChatWorkspace({
           <textarea
             className="composer-input"
             rows={1}
-            placeholder={
-              pendingApproval
-                ? '请先在上方批准或拒绝待确认的写操作...'
-                : '粘贴招聘链接、JD 正文、GitHub 仓库，或直接开始模拟面试回答...'
-            }
+            placeholder={pendingApproval ? '请先确认上方操作...' : '输入问题、招聘链接或面试回答...'}
             value={input}
             disabled={isStreaming || Boolean(pendingApproval)}
             onChange={(e) => setInput(e.target.value)}
@@ -236,10 +212,6 @@ export function ChatWorkspace({
           >
             <ArrowUp size={17} strokeWidth={2.2} />
           </button>
-        </div>
-        <div className="composer-hint">
-          <span>Enter 发送 · Shift + Enter 换行</span>
-          <span>写操作受 LangGraph 中断门禁保护，需你确认才落盘</span>
         </div>
       </div>
     </section>

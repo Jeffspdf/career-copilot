@@ -1,0 +1,356 @@
+import asyncio
+import re
+from typing import Any
+
+import httpx
+
+COMPANIES: list[dict[str, str]] = [
+    {"key": "bytedance", "name": "字节跳动", "portal_url": "https://jobs.bytedance.com/campus/position"},
+    {"key": "alibaba", "name": "阿里巴巴", "portal_url": "https://talent.alibaba.com/campus/position-list"},
+    {"key": "tencent", "name": "腾讯", "portal_url": "https://join.qq.com/post.html"},
+    {"key": "baidu", "name": "百度", "portal_url": "https://talent.baidu.com/jobs/list"},
+    {"key": "meituan", "name": "美团", "portal_url": "https://zhaopin.meituan.com/web/campus"},
+    {"key": "jd", "name": "京东", "portal_url": "https://campus.jd.com/"},
+]
+
+COMPANY_MAP = {c["key"]: c for c in COMPANIES}
+
+RD_KEYWORDS = re.compile(
+    r"研发|开发|工程师|后端|前端|全栈|算法|AI|Agent|大模型|LLM|客户端|iOS|Android|测试|测开|运维|SRE|安全|数据|架构|基础架构|系统|Java|Python|Go|C\+\+|嵌入式|内核",
+    re.I,
+)
+NON_RD_KEYWORDS = re.compile(r"HRBP|人力资源|招聘专员|销售|市场营销|财务|法务|行政|采购|公关|文案|运营实习生|审核管理|电力设备|暖通|土建|机电", re.I)
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+}
+
+
+def _is_rd_job(title: str, category: str = "") -> bool:
+    combined = f"{title} {category}"
+    if NON_RD_KEYWORDS.search(title) and not RD_KEYWORDS.search(title):
+        return False
+    if any(k in category for k in ("技术", "研发", "工程", "算法")):
+        return True
+    return bool(RD_KEYWORDS.search(combined))
+
+
+def _trim(text: Any, limit: int = 800) -> str:
+    if not text:
+        return ""
+    return re.sub(r"\s+\n", "\n", str(text)).strip()[:limit]
+
+
+async def _fetch_bytedance(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["bytedance"]
+    csrf_resp = await client.post(
+        "https://jobs.bytedance.com/api/v1/csrf/token",
+        headers={"Referer": meta["portal_url"]},
+    )
+    tok = ((csrf_resp.json().get("data") or {}).get("token", "")) if csrf_resp.status_code == 200 else ""
+    query = keyword.strip() or "软件研发"
+    r = await client.post(
+        "https://jobs.bytedance.com/api/v1/search/job/posts",
+        json={
+            "keyword": query,
+            "limit": min(25, max(limit * 2, 10)),
+            "offset": 0,
+            "job_category_id_list": [],
+            "location_code_list": [],
+            "subject_id_list": [],
+            "recruitment_id_list": [],
+            "portal_type": 3,
+            "portal_entrance": 1,
+        },
+        headers={"Referer": meta["portal_url"], "x-csrf-token": tok, "website-path": "campus"},
+    )
+    r.raise_for_status()
+    posts = (r.json().get("data") or {}).get("job_post_list") or []
+    items = []
+    for p in posts:
+        title = str(p.get("title") or "").strip()
+        cat = str((p.get("job_category") or {}).get("name") or "")
+        if not title or not _is_rd_job(title, cat):
+            continue
+        city = str((p.get("city_info") or {}).get("name") or "")
+        if not city and isinstance(p.get("city_list"), list):
+            city = " / ".join(str(c.get("name", "")) for c in p["city_list"][:3] if isinstance(c, dict))
+        items.append({
+            "id": f"bytedance:{p.get('id')}",
+            "company": meta["name"],
+            "company_key": "bytedance",
+            "title": title,
+            "category": cat or "研发",
+            "city": city or "多地",
+            "department": str((p.get("job_subject") or {}).get("name") or ""),
+            "recruit_type": str((p.get("recruit_type") or {}).get("name") or "校招/实习"),
+            "description": _trim(p.get("description")),
+            "requirement": _trim(p.get("requirement")),
+            "url": f"https://jobs.bytedance.com/campus/position/{p.get('id')}/detail",
+            "portal_url": meta["portal_url"],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _fetch_tencent(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["tencent"]
+    r = await client.post(
+        "https://join.qq.com/api/v1/position/searchPosition",
+        json={
+            "pageIndex": 1,
+            "pageSize": min(25, max(limit * 2, 10)),
+            "keyword": keyword.strip(),
+            "projectIdList": [1, 2, 14],
+        },
+        headers={"Referer": meta["portal_url"]},
+    )
+    r.raise_for_status()
+    posts = (r.json().get("data") or {}).get("positionList") or []
+    items = []
+    for p in posts:
+        title = str(p.get("positionTitle") or "").strip()
+        is_tech_family = p.get("positionFamily") in (2, "2")
+        if not title or (not is_tech_family and not _is_rd_job(title)):
+            continue
+        post_id = str(p.get("postId") or p.get("id") or "")
+        bgs = str(p.get("bgs") or "").strip()
+        items.append({
+            "id": f"tencent:{post_id}",
+            "company": meta["name"],
+            "company_key": "tencent",
+            "title": title,
+            "category": "技术/研发",
+            "city": str(p.get("workCities") or "多地").strip(),
+            "department": bgs,
+            "recruit_type": str(p.get("recruitLabelName") or p.get("projectName") or "校招/实习"),
+            "description": f"事业群：{bgs or '腾讯技术事业群'} · 项目：{p.get('projectName') or '校招/实习'}",
+            "requirement": "点击官网链接可查看完整岗位要求，或导入对话让 Agent 结合你的简历进行模拟面试。",
+            "url": f"https://join.qq.com/post_detail.html?postid={post_id}" if post_id else meta["portal_url"],
+            "portal_url": meta["portal_url"],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _fetch_alibaba(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["alibaba"]
+    await client.get("https://talent.alibaba.com/campus/position-list?lang=zh")
+    xsrf = next((ck.value for ck in client.cookies.jar if ck.name == "XSRF-TOKEN" and "talent.alibaba.com" in ck.domain), "")
+    query = keyword.strip() or "软件研发"
+    r = await client.post(
+        f"https://talent.alibaba.com/position/search?_csrf={xsrf}",
+        json={
+            "channel": "group_official_site",
+            "language": "zh",
+            "batchId": "",
+            "categories": "",
+            "deptCodes": [],
+            "key": query,
+            "pageIndex": 1,
+            "pageSize": min(25, max(limit * 2, 10)),
+            "regions": "",
+            "subCategories": "",
+        },
+        headers={"Referer": "https://talent.alibaba.com/campus/position-list?lang=zh", "X-XSRF-TOKEN": xsrf},
+    )
+    r.raise_for_status()
+    posts = (r.json().get("content") or {}).get("datas") or []
+    items = []
+    for p in posts:
+        title = str(p.get("name") or "").strip()
+        cats = " ".join(p.get("categories") or []) if isinstance(p.get("categories"), list) else str(p.get("categoryName") or "")
+        if not title or not _is_rd_job(title, cats):
+            continue
+        locs = p.get("workLocations") or []
+        city = " / ".join(str(x) for x in locs[:3]) if isinstance(locs, list) else str(locs)
+        rel_url = str(p.get("positionUrl") or "")
+        full_url = f"https://talent.alibaba.com{rel_url}" if rel_url.startswith("/") else (rel_url or meta["portal_url"])
+        items.append({
+            "id": f"alibaba:{p.get('id')}",
+            "company": meta["name"],
+            "company_key": "alibaba",
+            "title": title,
+            "category": cats or "技术类",
+            "city": city or "杭州/北京",
+            "department": str(p.get("department") or ""),
+            "recruit_type": str(p.get("batchName") or "官网热招"),
+            "description": _trim(p.get("description")),
+            "requirement": _trim(p.get("requirement")),
+            "url": full_url,
+            "portal_url": meta["portal_url"],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _fetch_baidu(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["baidu"]
+    r = await client.post(
+        "https://talent.baidu.com/httservice/getPostListNew",
+        data={
+            "recruitType": "INTERN",
+            "pageSize": min(25, max(limit * 2, 10)),
+            "keyWord": keyword.strip() or "研发",
+            "curPage": 1,
+        },
+        headers={"Referer": meta["portal_url"]},
+    )
+    r.raise_for_status()
+    posts = (r.json().get("data") or {}).get("list") or []
+    items = []
+    for p in posts:
+        title = str(p.get("name") or "").strip()
+        post_type = str(p.get("postType") or "")
+        if not title or not _is_rd_job(title, post_type):
+            continue
+        post_id = str(p.get("postId") or "")
+        items.append({
+            "id": f"baidu:{post_id}",
+            "company": meta["name"],
+            "company_key": "baidu",
+            "title": title,
+            "category": post_type or "技术",
+            "city": str(p.get("workPlace") or "北京"),
+            "department": str(p.get("orgName") or ""),
+            "recruit_type": "日常/暑期实习",
+            "description": _trim(p.get("workContent")),
+            "requirement": _trim(p.get("serviceCondition")),
+            "url": f"https://talent.baidu.com/jobs/detail/INTERN/{post_id}" if post_id else meta["portal_url"],
+            "portal_url": meta["portal_url"],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _fetch_meituan(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["meituan"]
+    r = await client.post(
+        "https://zhaopin.meituan.com/api/official/job/getJobList",
+        json={
+            "page": {"pageNo": 1, "pageSize": min(25, max(limit * 2, 12))},
+            "jobShareType": "1",
+            "keywords": keyword.strip() or "开发",
+        },
+        headers={"Referer": meta["portal_url"]},
+    )
+    r.raise_for_status()
+    posts = (r.json().get("data") or {}).get("list") or []
+    items = []
+    for p in posts:
+        title = str(p.get("name") or "").strip()
+        family = str(p.get("jobFamily") or "")
+        if not title or not _is_rd_job(title, family):
+            continue
+        cities = [c.get("name", "") for c in (p.get("cityList") or []) if isinstance(c, dict) and c.get("name")]
+        uid = str(p.get("jobUnionId") or "")
+        items.append({
+            "id": f"meituan:{uid}",
+            "company": meta["name"],
+            "company_key": "meituan",
+            "title": title,
+            "category": family or "技术类",
+            "city": " / ".join(cities[:3]) or "北京/上海",
+            "department": str(p.get("department") or p.get("jobFamilyGroup") or ""),
+            "recruit_type": str(p.get("projectName") or "校招/热招"),
+            "description": _trim(p.get("jobDuty") or p.get("desc")),
+            "requirement": _trim(p.get("jobRequirement")),
+            "url": f"https://zhaopin.meituan.com/web/position/detail?jobUnionId={uid}&highlightType=campus" if uid else meta["portal_url"],
+            "portal_url": meta["portal_url"],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _fetch_jd(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["jd"]
+    r = await client.post(
+        "https://campus.jd.com/api/wx/position/page?type=present",
+        json={"pageSize": 40, "pageIndex": 1, "parameter": {}},
+        headers={"Referer": meta["portal_url"]},
+    )
+    r.raise_for_status()
+    posts = (r.json().get("body") or {}).get("items") or []
+    kw = keyword.strip().casefold()
+    items = []
+    for p in posts:
+        title = str(p.get("positionName") or "").strip()
+        direction = f"{p.get('jobDirection') or ''} {p.get('jobCategory') or ''}".strip()
+        if not title or not _is_rd_job(title, direction):
+            continue
+        blob = f"{title} {direction} {p.get('workContent') or ''} {p.get('qualification') or ''}".casefold()
+        if kw and kw not in blob:
+            continue
+        pub_id = str(p.get("publishId") or "")
+        items.append({
+            "id": f"jd:{pub_id}",
+            "company": meta["name"],
+            "company_key": "jd",
+            "title": title,
+            "category": direction or "技术方向",
+            "city": str(p.get("workCity") or "北京"),
+            "department": str(p.get("planName") or ""),
+            "recruit_type": str(p.get("planName") or "京东校招"),
+            "description": _trim(p.get("workContent")),
+            "requirement": _trim(p.get("qualification")),
+            "url": f"https://campus.jd.com/#/jobs?publishId={pub_id}" if pub_id else meta["portal_url"],
+            "portal_url": meta["portal_url"],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+FETCHERS = {
+    "bytedance": _fetch_bytedance,
+    "alibaba": _fetch_alibaba,
+    "tencent": _fetch_tencent,
+    "baidu": _fetch_baidu,
+    "meituan": _fetch_meituan,
+    "jd": _fetch_jd,
+}
+
+
+async def search_bigtech_jobs(
+    companies: list[str] | None = None,
+    keyword: str = "",
+    limit_per_company: int = 6,
+) -> dict[str, Any]:
+    selected = [c for c in (companies or []) if c in FETCHERS] or list(FETCHERS.keys())
+    limit = max(1, min(limit_per_company, 15))
+
+    async def run_one(key: str):
+        meta = COMPANY_MAP[key]
+        try:
+            async with httpx.AsyncClient(timeout=12, headers=HEADERS, follow_redirects=True) as client:
+                jobs = await FETCHERS[key](client, keyword, limit)
+            return jobs, {
+                "company": meta["name"],
+                "company_key": key,
+                "portal_url": meta["portal_url"],
+                "status": "ok",
+                "count": len(jobs),
+                "error": "",
+            }
+        except Exception as exc:
+            return [], {
+                "company": meta["name"],
+                "company_key": key,
+                "portal_url": meta["portal_url"],
+                "status": "error",
+                "count": 0,
+                "error": f"拉取失败（{type(exc).__name__}）",
+            }
+
+    results = await asyncio.gather(*(run_one(k) for k in selected))
+    all_items: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
+    for jobs, src in results:
+        all_items.extend(jobs)
+        sources.append(src)
+    return {"items": all_items, "sources": sources, "keyword": keyword}

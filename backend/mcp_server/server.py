@@ -9,11 +9,21 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from backend.config import DATA
 from backend.mcp_server.fetch import fetch_github_repo, fetch_jd_url, fetch_public_job_board
+from backend.mcp_server.job_sources import search_bigtech_jobs as _search_bigtech_jobs
 from backend.storage.db import Repository
 
 server = MCPServer("career-copilot", log_level="WARNING")
 for fetch in (fetch_jd_url, fetch_public_job_board, fetch_github_repo):
     server.tool()(fetch)
+
+
+@server.tool()
+async def search_bigtech_jobs(companies: str = "all", keyword: str = "", limit_per_company: int = 4) -> dict[str, Any]:
+    """实时检索字节跳动、阿里巴巴、腾讯、百度、美团、京东官方校招/研发岗位。companies 可填 all 或逗号分隔的 bytedance,alibaba,tencent,baidu,meituan,jd。"""
+    selected = None if not companies or companies.strip().lower() == "all" else [
+        c.strip().lower() for c in companies.split(",") if c.strip()
+    ]
+    return await _search_bigtech_jobs(selected, keyword=keyword, limit_per_company=limit_per_company)
 
 
 @server.tool()

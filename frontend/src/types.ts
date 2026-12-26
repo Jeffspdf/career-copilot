@@ -1,6 +1,6 @@
 export type AgentMode = 'auto' | 'jd-analyzer' | 'mock-interviewer' | 'app-tracker';
 
-export type NavTab = 'workspace' | 'applications' | 'knowledge' | 'settings';
+export type NavTab = 'workspace' | 'jobs' | 'applications' | 'knowledge' | 'settings';
 
 export interface HealthResponse {
   status: string;
@@ -64,6 +64,42 @@ export interface SkillItem {
   description: string;
   triggers: string[];
   path: string;
+}
+
+export interface BigTechCompany {
+  key: string;
+  name: string;
+  portal_url: string;
+}
+
+export interface BigTechJob {
+  id: string;
+  company: string;
+  company_key: string;
+  title: string;
+  category: string;
+  city: string;
+  department: string;
+  recruit_type: string;
+  description: string;
+  requirement: string;
+  url: string;
+  portal_url: string;
+}
+
+export interface BigTechJobSourceStatus {
+  company: string;
+  company_key: string;
+  portal_url: string;
+  status: 'ok' | 'error';
+  count: number;
+  error: string;
+}
+
+export interface JobsSearchResponse {
+  items: BigTechJob[];
+  sources: BigTechJobSourceStatus[];
+  keyword: string;
 }
 
 export interface TraceSummary {
