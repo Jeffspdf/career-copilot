@@ -273,6 +273,21 @@ def test_cross_thread_memory_and_delete(demo):
     assert demo.get("/api/memory").json()["weaknesses"] == []
 
 
+def test_memory_conflict_override(demo):
+    chat(demo, "conflict-1", "请模拟面试", mode="mock-interviewer")
+    chat(demo, "conflict-1", "我不会 MCP 协议", mode="mock-interviewer")
+    assert any(w["topic"] == "MCP" for w in demo.get("/api/memory").json()["weaknesses"])
+    overridden = chat(
+        demo,
+        "conflict-2",
+        "MCP 我已经掌握了，不用再考 MCP，今天改考 Redis",
+        mode="mock-interviewer",
+    )
+    assert all(w["topic"] != "MCP" for w in demo.get("/api/memory").json()["weaknesses"])
+    reply = "".join(t["content"] for t in select(overridden, "token"))
+    assert "Redis" in reply and "上次你在这个知识点上遇到困难" not in reply
+
+
 def test_reject_calendar(demo, workspace):
     directory = workspace / "data" / "exports"
     before = list(directory.glob("*.ics"))

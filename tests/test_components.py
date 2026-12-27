@@ -34,6 +34,20 @@ def test_hybrid_refresh_and_sources(tmp_path):
     assert HybridRAG(DATA / "knowledge").retrieve("RAG 混合检索")
 
 
+def test_parent_child_chunk_expansion(tmp_path):
+    long_section = (
+        "# 架构笔记\n\n## 父子检索\n"
+        "开篇背景：" + "系统在长文档问答场景中常常面临粒度权衡。" * 10
+        + "核心尾句：使用特殊锚点词 ZenithParentChildToken 命中子块后返回完整父块上下文。"
+    )
+    (tmp_path / "long.md").write_text(long_section, encoding="utf-8")
+    rag = HybridRAG(tmp_path)
+    assert len(rag.parents) == 1 and len(rag.children) >= 2
+    hits = rag.retrieve("ZenithParentChildToken", top_k=3)
+    assert len(hits) == 1
+    assert "开篇背景" in hits[0]["snippet"] and "ZenithParentChildToken" in hits[0]["snippet"]
+
+
 def test_model_determinism_and_specific_skills():
     jd = "Python、FastAPI、C++、Go，熟悉 Redis"
     best = score_resume_jd(jd, jd)

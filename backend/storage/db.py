@@ -127,6 +127,13 @@ class Repository:
             count=count+1,note=excluded.note,severity='high',updated_at=excluded.updated_at
             RETURNING id,topic,severity,note""", (user_id, topic, note, now()))[0]
 
+    def resolve_weakness_topic(self, user_id: str, topic: str) -> bool:
+        with self.connect() as db:
+            return bool(db.execute(
+                "DELETE FROM user_memory WHERE user_id=? AND topic=?",
+                (user_id, topic),
+            ).rowcount)
+
     def delete(self, table, row_id):
         if table not in ("applications", "user_memory", "custom_job_sources"):
             raise ValueError(table)

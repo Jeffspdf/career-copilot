@@ -29,7 +29,9 @@ def interview(state):
     message, memories = state["message"], state["memories"]
     history = state["history"]
     weak = weakness(message, history)
-    topic = weak or (memories[0]["topic"] if memories else topic_of(message)) or "RAG"
+    explicit_switch = re.search(r"(?:改考|换考|考考我|聊聊)\s*([A-Za-z0-9\u4e00-\u9fff_+-]{2,20})", message)
+    explicit_topic = topic_of(explicit_switch[1]) if explicit_switch else ""
+    topic = weak or explicit_topic or (memories[0]["topic"] if memories else topic_of(message)) or "RAG"
     hit = next((h for h in state["hits"] if topic.lower() in h["snippet"].lower()), None)
     ref = f"\n参考《{hit['source']}》\n{hit['snippet'][:260]}\n" if hit else ""
     if weak:
