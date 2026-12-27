@@ -144,11 +144,15 @@ export const api = {
     }),
   deleteJobSource: (id: number) =>
     jsonRequest<{ deleted: boolean; id: number }>(`/api/jobs/custom-sources/${id}`, { method: 'DELETE' }),
-  searchBigTechJobs: (params: { companies?: string; keyword?: string; limit?: number }, signal?: AbortSignal) => {
+  searchBigTechJobs: (
+    params: { companies?: string; keyword?: string; limit?: number; refresh?: boolean },
+    signal?: AbortSignal,
+  ) => {
     const q = new URLSearchParams();
     if (params.companies) q.set('companies', params.companies);
     if (params.keyword) q.set('keyword', params.keyword);
     if (params.limit) q.set('limit', String(params.limit));
+    if (params.refresh) q.set('refresh', 'true');
     return jsonRequest<JobsSearchResponse>(`/api/jobs/search?${q.toString()}`, { signal });
   },
 

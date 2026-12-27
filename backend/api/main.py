@@ -1,4 +1,6 @@
+import asyncio
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -19,7 +21,7 @@ from backend.agent.graph import Agent
 from backend.config import Config, ROOT
 from backend.mcp_server.client import connect_mcp
 from backend.mcp_server.fetch import fetch_jd_url, validate_public_url
-from backend.mcp_server.job_sources import COMPANIES, custom_company, search_bigtech_jobs
+from backend.mcp_server.job_sources import COMPANIES, close_http_client, custom_company, search_bigtech_jobs
 from backend.mcp_server.repo_scanner import inspect_local_repo
 from backend.rag_memory.ocr import (
     ALLOWED_IMAGE_EXTENSIONS,
@@ -115,11 +117,19 @@ def create_app(root: Path = ROOT):
     async def lifespan(app):
         repo.initialize()
         app.state.rag = HybridRAG(knowledge, repo)
+        warmup = None
         async with (AsyncSqliteSaver.from_conn_string(str(repo.path)) as saver,
                     connect_mcp(repo.path, exports) as client):
             app.state.client = client
             app.state.agent = Agent(config, repo, app.state.rag, skills, client, saver)
-            yield
+            if os.getenv("CAREER_COPILOT_WARMUP_JOBS", "1") == "1":
+                warmup = asyncio.create_task(search_bigtech_jobs(limit_per_company=10))
+            try:
+                yield
+            finally:
+                if warmup and not warmup.done():
+                    warmup.cancel()
+                await close_http_client()
 
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -328,12 +338,13 @@ def create_app(root: Path = ROOT):
         companies: str = "all",
         keyword: str = "",
         limit: int = Query(6, ge=1, le=15),
+        refresh: bool = False,
     ):
         selected = None if not companies or companies.strip().lower() == "all" else [
             c.strip().lower() for c in companies.split(",") if c.strip()
         ]
         return await search_bigtech_jobs(selected, keyword=keyword, limit_per_company=limit,
-                                         custom_sources=custom_companies())
+                                         custom_sources=custom_companies(), force_refresh=refresh)
 
     @app.delete("/api/knowledge/{filename}")
     def delete_document(filename: str):

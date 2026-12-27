@@ -1,10 +1,52 @@
 import asyncio
 import re
+import time
 from typing import Any
 
 import httpx
 
 from backend.mcp_server.fetch import fetch_public_job_board
+
+CACHE_TTL_SECONDS = 300.0
+CSRF_TTL_SECONDS = 600.0
+_JOB_CACHE: dict[tuple[str, str, str], tuple[float, list[dict[str, Any]]]] = {}
+_CSRF_CACHE: dict[str, tuple[float, str]] = {}
+_CLIENT_STATE: dict[str, Any] = {"loop": None, "client": None}
+
+
+def clear_cache() -> None:
+    _JOB_CACHE.clear()
+    _CSRF_CACHE.clear()
+
+
+async def _shared_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _CLIENT_STATE.get("client")
+    if client is not None and not client.is_closed and _CLIENT_STATE.get("loop") is loop:
+        return client
+    if client is not None and not client.is_closed:
+        try:
+            await client.aclose()
+        except Exception:
+            pass
+    client = httpx.AsyncClient(
+        timeout=10,
+        headers=HEADERS,
+        follow_redirects=True,
+        trust_env=False,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=12),
+    )
+    _CLIENT_STATE["loop"] = loop
+    _CLIENT_STATE["client"] = client
+    return client
+
+
+async def close_http_client() -> None:
+    client = _CLIENT_STATE.get("client")
+    _CLIENT_STATE["client"] = None
+    _CLIENT_STATE["loop"] = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 COMPANIES: list[dict[str, str]] = [
     {"key": "bytedance", "name": "字节跳动", "portal_url": "https://jobs.bytedance.com/campus/position"},
@@ -61,29 +103,48 @@ def _label(value: Any, default: str = "") -> str:
     return str(value).strip() or default
 
 
-async def _fetch_bytedance(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
-    meta = COMPANY_MAP["bytedance"]
+async def _bytedance_token(client: httpx.AsyncClient, portal_url: str, force: bool = False) -> str:
+    now = time.monotonic()
+    cached = _CSRF_CACHE.get("bytedance")
+    if not force and cached and now - cached[0] < CSRF_TTL_SECONDS:
+        return cached[1]
     csrf_resp = await client.post(
         "https://jobs.bytedance.com/api/v1/csrf/token",
-        headers={"Referer": meta["portal_url"]},
+        headers={"Referer": portal_url},
     )
     tok = ((csrf_resp.json().get("data") or {}).get("token", "")) if csrf_resp.status_code == 200 else ""
+    if tok:
+        _CSRF_CACHE["bytedance"] = (now, tok)
+    return tok
+
+
+async def _fetch_bytedance(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["bytedance"]
     query = keyword.strip() or "软件研发"
+    payload = {
+        "keyword": query,
+        "limit": min(25, max(limit * 2, 10)),
+        "offset": 0,
+        "job_category_id_list": [],
+        "location_code_list": [],
+        "subject_id_list": [],
+        "recruitment_id_list": [],
+        "portal_type": 3,
+        "portal_entrance": 1,
+    }
+    tok = await _bytedance_token(client, meta["portal_url"])
     r = await client.post(
         "https://jobs.bytedance.com/api/v1/search/job/posts",
-        json={
-            "keyword": query,
-            "limit": min(25, max(limit * 2, 10)),
-            "offset": 0,
-            "job_category_id_list": [],
-            "location_code_list": [],
-            "subject_id_list": [],
-            "recruitment_id_list": [],
-            "portal_type": 3,
-            "portal_entrance": 1,
-        },
+        json=payload,
         headers={"Referer": meta["portal_url"], "x-csrf-token": tok, "website-path": "campus"},
     )
+    if r.status_code in (401, 403):
+        tok = await _bytedance_token(client, meta["portal_url"], force=True)
+        r = await client.post(
+            "https://jobs.bytedance.com/api/v1/search/job/posts",
+            json=payload,
+            headers={"Referer": meta["portal_url"], "x-csrf-token": tok, "website-path": "campus"},
+        )
     r.raise_for_status()
     posts = (r.json().get("data") or {}).get("job_post_list") or []
     items = []
@@ -159,27 +220,46 @@ async def _fetch_tencent(client: httpx.AsyncClient, keyword: str, limit: int) ->
     return items
 
 
-async def _fetch_alibaba(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
-    meta = COMPANY_MAP["alibaba"]
+async def _alibaba_xsrf(client: httpx.AsyncClient, force: bool = False) -> str:
+    now = time.monotonic()
+    cached = _CSRF_CACHE.get("alibaba")
+    if not force and cached and now - cached[0] < CSRF_TTL_SECONDS:
+        return cached[1]
     await client.get("https://talent.alibaba.com/campus/position-list?lang=zh")
     xsrf = next((ck.value for ck in client.cookies.jar if ck.name == "XSRF-TOKEN" and "talent.alibaba.com" in ck.domain), "")
+    if xsrf:
+        _CSRF_CACHE["alibaba"] = (now, xsrf)
+    return xsrf
+
+
+async def _fetch_alibaba(client: httpx.AsyncClient, keyword: str, limit: int) -> list[dict[str, Any]]:
+    meta = COMPANY_MAP["alibaba"]
     query = keyword.strip() or "软件研发"
+    payload = {
+        "channel": "group_official_site",
+        "language": "zh",
+        "batchId": "",
+        "categories": "",
+        "deptCodes": [],
+        "key": query,
+        "pageIndex": 1,
+        "pageSize": min(25, max(limit * 2, 10)),
+        "regions": "",
+        "subCategories": "",
+    }
+    xsrf = await _alibaba_xsrf(client)
     r = await client.post(
         f"https://talent.alibaba.com/position/search?_csrf={xsrf}",
-        json={
-            "channel": "group_official_site",
-            "language": "zh",
-            "batchId": "",
-            "categories": "",
-            "deptCodes": [],
-            "key": query,
-            "pageIndex": 1,
-            "pageSize": min(25, max(limit * 2, 10)),
-            "regions": "",
-            "subCategories": "",
-        },
+        json=payload,
         headers={"Referer": "https://talent.alibaba.com/campus/position-list?lang=zh", "X-XSRF-TOKEN": xsrf},
     )
+    if r.status_code in (401, 403):
+        xsrf = await _alibaba_xsrf(client, force=True)
+        r = await client.post(
+            f"https://talent.alibaba.com/position/search?_csrf={xsrf}",
+            json=payload,
+            headers={"Referer": "https://talent.alibaba.com/campus/position-list?lang=zh", "X-XSRF-TOKEN": xsrf},
+        )
     r.raise_for_status()
     posts = (r.json().get("content") or {}).get("datas") or []
     items = []
@@ -349,20 +429,33 @@ async def search_bigtech_jobs(
     keyword: str = "",
     limit_per_company: int = 6,
     custom_sources: list[dict] | None = None,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     available = COMPANY_MAP | {c["key"]: c for c in custom_sources or []}
     selected = [c for c in (companies or []) if c in available] or list(available)
     limit = max(1, min(limit_per_company, 15))
+    kw_norm = keyword.strip().casefold()
+    now = time.monotonic()
 
     async def run_one(key: str):
         meta = available[key]
         source = dict(company=meta["name"], company_key=key, portal_url=meta["portal_url"])
+        cache_key = (key, meta["portal_url"], kw_norm)
+        if not force_refresh:
+            cached = _JOB_CACHE.get(cache_key)
+            if cached and now - cached[0] < CACHE_TTL_SECONDS:
+                jobs = cached[1][:limit]
+                return jobs, dict(**source, status="ok", count=len(jobs), error="")
+
         error = ""
         jobs = []
         try:
             if key in FETCHERS:
-                async with httpx.AsyncClient(timeout=12, headers=HEADERS, follow_redirects=True) as client:
-                    jobs = await FETCHERS[key](client, keyword, limit)
+                client = await _shared_client()
+                fetch_limit = max(limit, 10)
+                fetched = await FETCHERS[key](client, keyword, fetch_limit)
+                _JOB_CACHE[cache_key] = (time.monotonic(), fetched)
+                jobs = fetched[:limit]
             else:
                 board = await fetch_public_job_board(meta["portal_url"], keyword=keyword, limit=limit)
                 if board["status"] != "ok":
@@ -373,6 +466,7 @@ async def search_bigtech_jobs(
                              category="", city="", department="", recruit_type="", description="", requirement="")
                         for item in board["items"]
                     ]
+                    _JOB_CACHE[cache_key] = (time.monotonic(), jobs)
         except Exception as exc:
             error = f"拉取失败（{type(exc).__name__}）"
         return jobs, dict(**source, status="error" if error else "ok", count=len(jobs), error=error)

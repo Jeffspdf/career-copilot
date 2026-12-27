@@ -45,7 +45,7 @@ export function JobsRadarView({ onAnalyzeJob, onMockInterviewJob }: JobsRadarVie
   const [savingSource, setSavingSource] = useState(false);
   const search = useRef<AbortController | null>(null);
 
-  const fetchJobs = async (companyKey = selectedCompany, kw = keyword) => {
+  const fetchJobs = async (companyKey = selectedCompany, kw = keyword, forceRefresh = false) => {
     search.current?.abort();
     const controller = new AbortController();
     search.current = controller;
@@ -56,6 +56,7 @@ export function JobsRadarView({ onAnalyzeJob, onMockInterviewJob }: JobsRadarVie
         companies: companyKey,
         keyword: kw.trim(),
         limit: companyKey === 'all' ? 4 : 10,
+        refresh: forceRefresh,
       }, controller.signal);
       if (controller.signal.aborted) return;
       setJobs(res.items || []);
@@ -172,7 +173,7 @@ export function JobsRadarView({ onAnalyzeJob, onMockInterviewJob }: JobsRadarVie
           type="button"
           className="btn btn-secondary"
           disabled={loading}
-          onClick={() => fetchJobs(selectedCompany, keyword)}
+          onClick={() => fetchJobs(selectedCompany, keyword, true)}
         >
           <RefreshCw size={14} className={loading ? 'spin' : ''} />
           {loading ? '同步中...' : '刷新官网'}

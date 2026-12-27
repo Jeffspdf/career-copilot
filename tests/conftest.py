@@ -20,6 +20,7 @@ def workspace(tmp_path_factory):
         shutil.copyfile(source, knowledge / source.name)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("CAREER_COPILOT_DB_PATH", str(root / "test.db"))
+        patch.setenv("CAREER_COPILOT_WARMUP_JOBS", "0")
         for name in ("LLM_API_KEY", "LLM_MODEL", "LLM_API_BASE_URL", "LLM_TEMPERATURE", "DEMO_MODE"):
             patch.delenv(name, raising=False)
         yield root
