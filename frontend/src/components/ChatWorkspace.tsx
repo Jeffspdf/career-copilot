@@ -123,6 +123,12 @@ export function ChatWorkspace({
           ))}
         </div>
         <div className="workspace-actions">
+          {messages.length > 0 && (
+            <button type="button" className="btn btn-ghost" aria-label="删除当前对话" title="删除当前对话"
+              onClick={() => onDelete(sessions[0].id)}>
+              <Trash2 size={15} /><span>删除当前对话</span>
+            </button>
+          )}
           <div ref={history}>
             <button type="button" className="btn btn-ghost" aria-expanded={historyOpen}
               onClick={() => setHistoryOpen(open => !open)} title="历史会话" aria-label="历史会话">
@@ -137,7 +143,8 @@ export function ChatWorkspace({
                       <span>{s.title}</span>
                       <time>{new Date(s.updatedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</time>
                     </button>
-                    <button type="button" aria-label={`删除会话 ${s.title}`} onClick={() => onDelete(s.id)}>
+                    <button type="button" aria-label={`删除会话 ${s.title}`}
+                      onClick={() => { setHistoryOpen(false); onDelete(s.id); }}>
                       <Trash2 size={14} />
                     </button>
                   </div>

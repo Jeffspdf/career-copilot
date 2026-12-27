@@ -2,11 +2,12 @@ import { useEffect, useRef, type ReactNode } from 'react';
 
 interface ModalProps {
   label: string;
+  className?: string;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function Modal({ label, onClose, children }: ModalProps) {
+export function Modal({ label, className = '', onClose, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -18,8 +19,11 @@ export function Modal({ label, onClose, children }: ModalProps) {
     <dialog
       ref={ref}
       aria-label={label}
-      className="modal-sheet"
-      onCancel={onClose}
+      className={`modal-sheet ${className}`}
+      onCancel={event => {
+        event.preventDefault();
+        onClose();
+      }}
       onClick={event => {
         if (event.target === event.currentTarget) onClose();
       }}

@@ -46,6 +46,9 @@ async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  deleteThread: (threadId: string) =>
+    jsonRequest<{ deleted: boolean; thread_id: string; deleted_traces: number }>(
+      `/api/threads/${encodeURIComponent(threadId)}`, { method: 'DELETE' }),
   getHealth: () => jsonRequest<HealthResponse>('/api/health'),
   getSettings: () => jsonRequest<SettingsResponse>('/api/settings'),
   updateSettings: (payload: SettingsUpdate) =>
@@ -66,6 +69,11 @@ export const api = {
     }),
 
   getKnowledge: () => jsonRequest<{ items: KnowledgeItem[] }>('/api/knowledge'),
+  updateKnowledgeCategory: (filename: string, category: 'resume' | 'notes' | 'jd') =>
+    jsonRequest<KnowledgeItem>(`/api/knowledge/${encodeURIComponent(filename)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ category }),
+    }),
   getDocument: (filename: string, signal: AbortSignal) =>
     jsonRequest<KnowledgeDocument>(`/api/knowledge/${encodeURIComponent(filename)}`, { signal }),
   uploadKnowledge: (payload: {

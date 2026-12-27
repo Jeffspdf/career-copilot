@@ -373,11 +373,33 @@ class Run:
         yield event("trace", trace_id=trace_id, **metrics, estimated_cost_cny=cost, is_demo=is_demo)
 
 
+class ThreadBusyError(Exception):
+    pass
+
+
 class Agent:
     def __init__(self, config, repo, rag, skills, client, saver):
         self.config = config
         self.resources = repo, rag, skills, client, saver
         self.active = set()
+
+    async def delete_thread(self, thread_id: str) -> int:
+        if thread_id in self.active:
+            raise ThreadBusyError
+        self.active.add(thread_id)
+        try:
+            repo, _, _, _, saver = self.resources
+            await saver.setup()
+            # Run all three deletes in one synchronous transaction under saver.lock so
+            # no event-loop await can interleave while SQLite holds the write lock.
+            async with saver.lock:
+                with repo.connect() as db:
+                    db.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+                    db.execute("DELETE FROM writes WHERE thread_id = ?", (thread_id,))
+                    deleted_traces = db.execute("DELETE FROM traces WHERE thread_id = ?", (thread_id,)).rowcount
+                return deleted_traces if deleted_traces and deleted_traces > 0 else 0
+        finally:
+            self.active.remove(thread_id)
 
     async def stream(self, request):
         thread = request["thread_id"]

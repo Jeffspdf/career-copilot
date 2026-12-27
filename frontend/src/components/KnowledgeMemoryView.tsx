@@ -1,11 +1,49 @@
 import { useEffect, useState } from 'react';
-import { Brain, CheckCircle2, FileText, FolderGit2, Globe, Image as ImageIcon, MessageSquare, Trash2, Upload, X } from 'lucide-react';
+import { Brain, CheckCircle2, FileText, FolderGit2, Globe, Image as ImageIcon, List, MessageSquare, Trash2, Upload, X } from 'lucide-react';
 import { ApiError, api } from '../api';
-import { Markdown } from './Markdown';
+import { Markdown, type Heading } from './Markdown';
 import { Modal } from './Modal';
 import type { KnowledgeDocument, KnowledgeItem, WeaknessItem } from '../types';
 
 type ImportMode = 'image' | 'repo' | 'url' | 'text';
+
+const categories = [
+  { key: 'resume', label: '个人简历', color: 'green' },
+  { key: 'notes', label: '面经与笔记', color: 'blue' },
+  { key: 'jd', label: '岗位 JD', color: 'amber' },
+] as const;
+type Category = typeof categories[number]['key'];
+
+function CategorySelect({ item, disabled, onSaved, onError, onBusy }: {
+  item: KnowledgeItem | KnowledgeDocument;
+  disabled: boolean;
+  onSaved: (item: KnowledgeItem) => void;
+  onError: (message: string) => void;
+  onBusy: (busy: boolean) => void;
+}) {
+  const [pending, setPending] = useState<Category | null>(null);
+  const value = pending ?? item.category;
+  const change = async (category: Category) => {
+    setPending(category);
+    onBusy(true);
+    onError('');
+    try {
+      onSaved(await api.updateKnowledgeCategory(item.filename, category));
+    } catch (err) {
+      onError(`修改分类失败：${err instanceof Error ? err.message : '请稍后重试'}`);
+    } finally {
+      setPending(null);
+      onBusy(false);
+    }
+  };
+  return (
+    <select aria-label={`修改分类 ${item.filename}`} value={value} disabled={disabled}
+      className={`chip category-select ${categories.find(entry => entry.key === value)?.color ?? ''}`}
+      onChange={event => change(event.target.value as Category)}>
+      {categories.map(entry => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
+    </select>
+  );
+}
 
 interface KnowledgeMemoryViewProps {
   onStartRepoInterview?: (repoName: string, filename: string) => void;
@@ -14,6 +52,16 @@ interface KnowledgeMemoryViewProps {
 export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryViewProps) {
   const [preview, setPreview] = useState<string | null>(null);
   const [docs, setDocs] = useState<KnowledgeItem[]>([]);
+  const [filter, setFilter] = useState<Category | 'all'>('all');
+  const [search, setSearch] = useState('');
+  const [changingCategory, setChangingCategory] = useState(false);
+  const [categoryError, setCategoryError] = useState('');
+  const query = search.trim().toLowerCase();
+  const visibleDocs = docs.filter(doc => (filter === 'all' || doc.category === filter)
+    && (doc.filename.toLowerCase().includes(query) || doc.preview.toLowerCase().includes(query)));
+  const replaceDoc = (item: KnowledgeItem) => {
+    setDocs(prev => prev.map(doc => doc.filename === item.filename ? item : doc));
+  };
   const [weaknesses, setWeaknesses] = useState<WeaknessItem[]>([]);
   const [importMode, setImportMode] = useState<ImportMode>('image');
 
@@ -359,9 +407,7 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
               <div className="field">
                 <label>分类</label>
                 <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
-                  <option value="notes">面经与笔记</option>
-                  <option value="resume">个人简历</option>
-                  <option value="jd">岗位 JD</option>
+                  {categories.map(entry => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
                 </select>
               </div>
             </div>
@@ -484,24 +530,38 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
             <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 14 }}>
               已入库文档（{docs.length}）
             </div>
+            <div className="doc-filters">
+              <div className="segmented-nav" role="group" aria-label="按分类筛选">
+                <button type="button" className={`nav-pill ${filter === 'all' ? 'active' : ''}`}
+                  aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部 {docs.length}</button>
+                {categories.map(entry => (
+                  <button type="button" key={entry.key} className={`nav-pill ${filter === entry.key ? 'active' : ''}`}
+                    aria-pressed={filter === entry.key} onClick={() => setFilter(entry.key)}>
+                    {entry.label} {docs.filter(doc => doc.category === entry.key).length}
+                  </button>
+                ))}
+              </div>
+              <input type="search" className="input" aria-label="搜索文档" placeholder="搜索文件名或内容摘要"
+                value={search} onChange={event => setSearch(event.target.value)} />
+            </div>
+            {categoryError && <div className="banner error" role="alert">{categoryError}</div>}
             <div className="stack-sm">
-              {docs.map((doc) => (
-                <div
-                  key={doc.filename}
-                  className="card-subtle"
-                  style={{ padding: '14px 16px', display: 'flex', justifyContent: 'space-between', gap: 14 }}
-                >
-                  <button type="button" className="doc-link" onClick={() => setPreview(doc.filename)}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              {visibleDocs.map((doc) => (
+                <div key={doc.filename} className="card-subtle doc-card">
+                  <button type="button" className="doc-link" disabled={changingCategory} onClick={() => setPreview(doc.filename)}>
+                    <div className="doc-meta">
                       <FileText size={14} />
                       <span className="mono" style={{ fontWeight: 600, fontSize: 13 }}>{doc.filename}</span>
                       <span className="chip">{Math.max(1, Math.round(doc.size_bytes / 1024))} KB</span>
                     </div>
                     <div className="tiny muted" style={{ lineHeight: 1.5 }}>{doc.preview}</div>
                   </button>
+                  <CategorySelect item={doc} disabled={changingCategory} onBusy={setChangingCategory}
+                    onSaved={replaceDoc} onError={setCategoryError} />
                   <button
                     type="button"
                     className="btn btn-ghost"
+                    disabled={changingCategory}
                     style={{ alignSelf: 'flex-start', padding: '6px 8px' }}
                     onClick={() => handleDeleteDoc(doc.filename)}
                     title="删除文档"
@@ -510,7 +570,7 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
                   </button>
                 </div>
               ))}
-              {docs.length === 0 && <div className="tiny muted">暂无文档</div>}
+              {!visibleDocs.length && <div className="tiny muted">{docs.length ? '没有匹配的文档' : '暂无文档'}</div>}
             </div>
           </div>
         </div>
@@ -555,12 +615,13 @@ export function KnowledgeMemoryView({ onStartRepoInterview }: KnowledgeMemoryVie
         </section>
       </div>
       {preview && (
-        <DocumentModal filename={preview} onClose={() => setPreview(null)}
-          onSaved={item => setDocs(prev => prev.map(doc => doc.filename === item.filename ? item : doc))} />
+        <DocumentModal filename={preview} onClose={() => setPreview(null)} onSaved={replaceDoc} />
       )}
     </main>
   );
 }
+
+const readerWidths = { normal: '普通', wide: '宽屏', full: '全屏' } as const;
 
 function DocumentModal({ filename, onClose, onSaved }: {
   filename: string;
@@ -571,6 +632,11 @@ function DocumentModal({ filename, onClose, onSaved }: {
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [width, setWidth] = useState<keyof typeof readerWidths>('normal');
+  const [fontSize, setFontSize] = useState(15);
+  const [outline, setOutline] = useState<Heading[]>([]);
+  const [outlineOpen, setOutlineOpen] = useState(() => !window.matchMedia('(max-width: 720px)').matches);
+  const showOutline = draft === null && outline.length > 0;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -597,28 +663,70 @@ function DocumentModal({ filename, onClose, onSaved }: {
   };
 
   return (
-    <Modal label={filename} onClose={onClose}>
+    <Modal label={filename} className={`reader reader-${width}`} onClose={() => !saving && onClose()}>
       <div className="modal-header doc-header">
-        <h2>{filename}</h2>
-        {doc && (draft === null ? (
-          <button type="button" className="btn btn-secondary" onClick={() => setDraft(doc.content)}>编辑</button>
-        ) : (
-          <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
-            {saving ? '保存中…' : '保存'}
-          </button>
-        ))}
-        <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}><X size={16} /></button>
+        <h2 title={filename}>{filename}</h2>
+        {doc && <CategorySelect item={doc} disabled={saving} onBusy={setSaving} onError={setError}
+          onSaved={item => { onSaved(item); setDoc({ ...doc, category: item.category }); }} />}
+        <button type="button" className="icon-btn" aria-label="关闭" disabled={saving} onClick={onClose}><X size={16} /></button>
       </div>
-      <div className="modal-body doc-body">
-        {error && <div className="banner error" role="alert">{error}</div>}
-        {!doc ? !error && '加载中…' : draft !== null ? (
-          <textarea autoFocus className="textarea mono" aria-label="文档正文" disabled={saving}
-            value={draft} onChange={e => setDraft(e.target.value)} />
-        ) : filename.toLowerCase().endsWith('.md') ? (
-          <Markdown content={doc.content} />
-        ) : (
-          <div className="doc-text">{doc.content}</div>
+      {doc && (
+        <div className="reader-toolbar">
+          {showOutline && (
+            <button type="button" className="btn btn-ghost" aria-expanded={outlineOpen}
+              onClick={() => setOutlineOpen(open => !open)}><List size={15} />目录</button>
+          )}
+          <div className="segmented-nav" role="group" aria-label="阅读宽度">
+            {(Object.keys(readerWidths) as (keyof typeof readerWidths)[]).map(value => (
+              <button type="button" key={value} className={`nav-pill ${width === value ? 'active' : ''}`}
+                aria-pressed={width === value} onClick={() => setWidth(value)}>{readerWidths[value]}</button>
+            ))}
+          </div>
+          <div className="reader-font" role="group" aria-label="正文字号">
+            <button type="button" className="btn btn-ghost" disabled={fontSize <= 12}
+              onClick={() => setFontSize(size => size - 1)}>A-</button>
+            <span>{fontSize}px</span>
+            <button type="button" className="btn btn-ghost" disabled={fontSize >= 22}
+              onClick={() => setFontSize(size => size + 1)}>A+</button>
+          </div>
+          <div className="reader-mode">
+            {draft === null ? (
+              <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setDraft(doc.content)}>编辑</button>
+            ) : (
+              <>
+                <button type="button" className="btn btn-ghost" disabled={saving}
+                  onClick={() => { setDraft(null); setError(''); }}>取消编辑</button>
+                <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
+                  {saving ? '保存中…' : '保存'}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {error && <div className="banner error" role="alert">{error}</div>}
+      <div className="reader-layout">
+        {showOutline && outlineOpen && (
+          <nav className="reader-outline" aria-label="文档目录">
+            {outline.map(heading => (
+              <button type="button" key={heading.id} style={{ paddingLeft: 10 + (heading.level - 1) * 12 }}
+                onClick={() => {
+                  document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  if (window.matchMedia('(max-width: 720px)').matches) setOutlineOpen(false);
+                }}>{heading.title}</button>
+            ))}
+          </nav>
         )}
+        <div className="doc-body" style={{ fontSize }}>
+          {!doc ? !error && '加载中…' : draft !== null ? (
+            <textarea autoFocus className="textarea mono" aria-label="文档正文" disabled={saving}
+              value={draft} onChange={event => setDraft(event.target.value)} />
+          ) : filename.toLowerCase().endsWith('.md') ? (
+            <Markdown content={doc.content} onOutline={setOutline} />
+          ) : (
+            <div className="doc-text">{doc.content}</div>
+          )}
+        </div>
       </div>
     </Modal>
   );

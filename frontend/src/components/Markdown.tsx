@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -36,9 +36,30 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-export const Markdown = memo(function Markdown({ content }: { content: string }) {
+export interface Heading {
+  id: string;
+  level: number;
+  title: string;
+}
+
+export const Markdown = memo(function Markdown({ content, onOutline }: {
+  content: string;
+  onOutline?: (headings: Heading[]) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const prefix = useId();
+  useEffect(() => {
+    if (!onOutline || !root.current) return;
+    const headings = root.current.querySelectorAll('h1, h2, h3, h4');
+    onOutline(Array.from(headings, (heading, index) => {
+      heading.id = `${prefix}-heading-${index}`;
+      const title = heading.textContent?.trim() || heading.querySelector('img')?.alt || '无标题';
+      return { id: heading.id, level: Number(heading.tagName[1]), title };
+    }));
+  }, [content, onOutline, prefix]);
+
   return (
-    <div className="markdown-body">
+    <div className="markdown-body" ref={root}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ pre: CodeBlock }}>{content}</ReactMarkdown>
     </div>
   );

@@ -5,6 +5,7 @@ import { ChatWorkspace } from './components/ChatWorkspace';
 import { InspectorPanel } from './components/InspectorPanel';
 import { JobsRadarView } from './components/JobsRadarView';
 import { KnowledgeMemoryView } from './components/KnowledgeMemoryView';
+import { Modal } from './components/Modal';
 import { QuickStartModal } from './components/QuickStartModal';
 import { SettingsView } from './components/SettingsView';
 import { TopNav } from './components/TopNav';
@@ -144,6 +145,10 @@ export function App() {
 
   const [sessions, setSessions] = useState(loadHistory);
   const [current] = sessions;
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteTarget = sessions.find(session => session.id === deleteId);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [isStreaming, setIsStreaming] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -203,13 +208,31 @@ export function App() {
     setSessions(prev => [session, ...prev.filter(s => s.id !== session.id && s.messages.length)]);
   };
 
-  const deleteSession = (id: string) => {
-    if (id === current.id) stop();
-    const empty = newSession(current.mode);
-    setSessions(prev => {
-      const remaining = prev.filter(s => s.id !== id);
-      return remaining.length ? remaining : [empty];
-    });
+  const closeDelete = () => {
+    if (deleting) return;
+    setDeleteId(null);
+    setDeleteError('');
+  };
+
+  const deleteSession = async () => {
+    if (!deleteTarget || deleting) return;
+    const { id } = deleteTarget;
+    setDeleting(true);
+    setDeleteError('');
+    if (active.current?.threadId === id) stop();
+    try {
+      await api.deleteThread(id);
+      const empty = newSession(current.mode);
+      setSessions(prev => {
+        const remaining = prev.filter(session => session.id !== id);
+        return remaining.length ? remaining : [empty];
+      });
+      setDeleteId(null);
+    } catch (err) {
+      setDeleteError(`删除失败，已保留本地对话。${err instanceof Error ? err.message : '请稍后重试。'}`);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const runStream = async (
@@ -270,12 +293,17 @@ export function App() {
   };
 
   const launchFromJob = (job: BigTechJob, targetMode: AgentMode) => {
-    const jdBody = [job.description, job.requirement].filter(Boolean).join('\n');
-    const prompt =
-      targetMode === 'jd-analyzer'
-        ? `请结合我的简历分析以下岗位并做 ML 匹配打分：\n公司：${job.company}\n岗位：${job.title}${job.city ? `（${job.city}）` : ''}\nJD：${jdBody || job.title}`
-        : `请你担任 ${job.company}「${job.title}」技术一面面试官，结合我的简历和岗位要求（${(jdBody || job.title).slice(0, 400)}），向我提出第一个核心面试问题。`;
-    launch(prompt, targetMode);
+    const instruction = targetMode === 'jd-analyzer'
+      ? '请结合我的简历分析以下岗位并做 ML 匹配打分：'
+      : `请你担任 ${job.company}「${job.title}」技术一面面试官，结合我的简历和以下岗位要求，向我提出第一个核心面试问题。`;
+    launch([
+      instruction,
+      `公司：${job.company}`,
+      `岗位：${job.title}${job.city ? `（${job.city}）` : ''}`,
+      `岗位职责：${job.description.slice(0, 1500) || '详见官网'}`,
+      `岗位要求：${job.requirement.slice(0, 1500) || '详见官网'}`,
+      `官网链接：${job.url}`,
+    ].join('\n'), targetMode);
   };
 
   const launchFromRepo = (repoName: string, filename: string) => {
@@ -301,7 +329,7 @@ export function App() {
             key={current.id}
             sessions={sessions}
             onSwitch={switchSession}
-            onDelete={deleteSession}
+            onDelete={setDeleteId}
             storageError={storageError}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen(open => !open)}
@@ -331,6 +359,22 @@ export function App() {
       )}
       {activeTab === 'settings' && <SettingsView onSettingsUpdated={refreshHealth} />}
 
+      {deleteTarget && (
+        <Modal label="删除对话" className="delete-dialog" onClose={closeDelete}>
+          <div className="modal-header"><h2>删除对话？</h2></div>
+          <div className="modal-body stack-sm">
+            <strong>「{deleteTarget.title || '未命名对话'}」</strong>
+            <p>将同步清理这段对话的本地记录与后端 SQLite 中的会话记忆和执行轨迹。删除后无法恢复。</p>
+            {deleteError && <div className="banner error" role="alert">{deleteError}</div>}
+            <div className="delete-actions">
+              <button type="button" className="btn btn-secondary" disabled={deleting} onClick={closeDelete}>取消</button>
+              <button type="button" className="btn btn-danger-soft" disabled={deleting} onClick={deleteSession}>
+                {deleting ? '删除中…' : '确认删除'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       <QuickStartModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );

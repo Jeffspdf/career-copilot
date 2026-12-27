@@ -9,13 +9,15 @@ from backend.mcp_server.fetch import fetch_public_job_board
 
 CACHE_TTL_SECONDS = 300.0
 CSRF_TTL_SECONDS = 600.0
-_JOB_CACHE: dict[tuple[str, str, str], tuple[float, list[dict[str, Any]]]] = {}
+_JOB_CACHE: dict[tuple[str, str, str, int | None], tuple[float, list[dict[str, Any]]]] = {}
+_TENCENT_DETAIL_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 _CSRF_CACHE: dict[str, tuple[float, str]] = {}
 _CLIENT_STATE: dict[str, Any] = {"loop": None, "client": None}
 
 
 def clear_cache() -> None:
     _JOB_CACHE.clear()
+    _TENCENT_DETAIL_CACHE.clear()
     _CSRF_CACHE.clear()
 
 
@@ -79,7 +81,7 @@ def _is_rd_job(title: str, category: str = "") -> bool:
     return bool(RD_KEYWORDS.search(combined))
 
 
-def _trim(text: Any, limit: int = 800) -> str:
+def _trim(text: Any, limit: int = 1500) -> str:
     if not text:
         return ""
     return re.sub(r"\s+\n", "\n", str(text)).strip()[:limit]
@@ -194,12 +196,13 @@ async def _fetch_tencent(client: httpx.AsyncClient, keyword: str, limit: int) ->
     r.raise_for_status()
     posts = (r.json().get("data") or {}).get("positionList") or []
     items = []
+    by_post: dict[str, list[dict[str, Any]]] = {}
     for p in posts:
         title = str(p.get("positionTitle") or "").strip()
         is_tech_family = p.get("positionFamily") in (2, "2")
         if not title or (not is_tech_family and not _is_rd_job(title)):
             continue
-        post_id = str(p.get("postId") or p.get("id") or "")
+        post_id = str(p.get("postId") or p.get("id") or "").strip()
         bgs = str(p.get("bgs") or "").strip()
         items.append({
             "id": f"tencent:{post_id}",
@@ -215,8 +218,44 @@ async def _fetch_tencent(client: httpx.AsyncClient, keyword: str, limit: int) ->
             "url": f"https://join.qq.com/post_detail.html?postid={post_id}" if post_id else meta["portal_url"],
             "portal_url": meta["portal_url"],
         })
+        if post_id:
+            by_post.setdefault(post_id, []).append(items[-1])
         if len(items) >= limit:
             break
+
+    semaphore = asyncio.Semaphore(6)
+
+    async def enrich(post_id: str, jobs: list[dict[str, Any]]) -> None:
+        cached = _TENCENT_DETAIL_CACHE.get(post_id)
+        if cached and time.monotonic() - cached[0] < CACHE_TTL_SECONDS:
+            detail = cached[1]
+        else:
+            try:
+                async with semaphore:
+                    response = await client.get(
+                        "https://join.qq.com/api/v1/jobDetails/getJobDetailsByPostId",
+                        params={"postId": post_id}, headers={"Referer": "https://join.qq.com/"},
+                    )
+                    response.raise_for_status()
+                    data = response.json()["data"]
+                detail = {
+                    "desc": _trim(data.get("desc") or data.get("topicDetail")),
+                    "request": _trim(data.get("request") or data.get("topicRequirement")),
+                    "graduateBonus": _trim(data.get("graduateBonus")),
+                    "internBonus": _trim(data.get("internBonus")),
+                }
+            except Exception:
+                return
+            if any(detail.values()):
+                _TENCENT_DETAIL_CACHE[post_id] = (time.monotonic(), detail)
+        bonuses = dict.fromkeys(filter(None, (detail["graduateBonus"], detail["internBonus"])))
+        for job in jobs:
+            job["description"] = detail["desc"] or job["description"]
+            job["requirement"] = detail["request"] or job["requirement"]
+            if bonuses:
+                job["requirement"] += "\n加分项：\n" + "\n".join(bonuses)
+
+    await asyncio.gather(*(enrich(post_id, jobs) for post_id, jobs in by_post.items()))
     return items
 
 
@@ -440,7 +479,7 @@ async def search_bigtech_jobs(
     async def run_one(key: str):
         meta = available[key]
         source = dict(company=meta["name"], company_key=key, portal_url=meta["portal_url"])
-        cache_key = (key, meta["portal_url"], kw_norm)
+        cache_key = (key, meta["portal_url"], kw_norm, limit if key == "tencent" else None)
         if not force_refresh:
             cached = _JOB_CACHE.get(cache_key)
             if cached and now - cached[0] < CACHE_TTL_SECONDS:
@@ -452,7 +491,7 @@ async def search_bigtech_jobs(
         try:
             if key in FETCHERS:
                 client = await _shared_client()
-                fetch_limit = max(limit, 10)
+                fetch_limit = limit if key == "tencent" else max(limit, 10)
                 fetched = await FETCHERS[key](client, keyword, fetch_limit)
                 _JOB_CACHE[cache_key] = (time.monotonic(), fetched)
                 jobs = fetched[:limit]

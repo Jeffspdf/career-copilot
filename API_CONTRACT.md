@@ -97,6 +97,10 @@
 ```
 - SSE 复用与 `/api/chat/stream` 相同的事件格式，直到输出 `done`。
 
+### 3.4.1 删除对话 `DELETE /api/threads/{thread_id}`
+- 无请求体。成功返回 `200`：`{"deleted": true, "thread_id": "abc", "deleted_traces": 2}`。仅清理该会话的 LangGraph `checkpoints`、`writes` 和 `traces`，不删除跨会话长期记忆。重复删除或会话不存在时仍返回 `200`，`deleted_traces` 为 `0`。
+- 全空白 ID 返回 `400`；会话正在执行时返回 `409`。前端经弹窗确认后先停止目标会话的生成，仅在接口成功后移除本地记录。
+
 ### 3.5 投递管理 `/api/applications`
 - `GET /api/applications` -> `{"items": [{id, company, role, status, jd_url, match_score, next_interview_at, notes, updated_at}]}`
 - `POST /api/applications` -> 创建或更新一条记录，返回该记录对象
@@ -105,6 +109,8 @@
 
 ### 3.6 知识库管理 `/api/knowledge`
 - `GET /api/knowledge` -> `{"items": [{filename, category, size_bytes, updated_at, preview}]}`
+- `GET /api/knowledge/{filename}` -> `{filename, category, size_bytes, updated_at, content}`，返回阅读和编辑用的完整正文。
+- `PATCH /api/knowledge/{filename}` -> JSON `{"category": "notes"}`，仅允许 `resume`（个人简历）、`notes`（面经与笔记）、`jd`（岗位 JD）。仅更新分类并刷新 RAG 索引，不改写正文。成功返回 `200` 和与列表条目同结构的 `KnowledgeItem`。非法文件名或扩展名返回 `400`，文件不存在返回 `404`，分类缺失或非法返回 `422`。本地 CORS 允许 `PATCH`。
 - `POST /api/knowledge` -> 支持 JSON `{filename, content, category, overwrite?: StrictBool}`，同名文件存在且未显式传入 `overwrite: true` 时返回 `409`，确认覆盖后写入 `data/knowledge/` 并立即刷新 RAG 索引，返回新条目
 - `DELETE /api/knowledge/{filename}` -> 删除文件（防路径穿越）并刷新索引
 
@@ -113,3 +119,8 @@
 - `DELETE /api/memory/{memory_id}` -> `{"deleted": true, "id": memory_id}`
 - `GET /api/skills` -> `{"items": [{name, title, description, triggers, path}]}`
 - `GET /api/traces?limit=20` -> `{"items": [{trace_id, thread_id, mode, skill_name, total_duration_ms, prompt_tokens, completion_tokens, status, created_at}]}`
+
+### 3.8 岗位搜索 `GET /api/jobs/search`
+- 示例：`GET /api/jobs/search?companies=tencent&keyword=后端&limit=6`。`companies` 默认 `all`，多个来源以逗号分隔；`limit` 为每个来源的条数（1–15，默认 6）；`refresh=true` 跳过列表缓存。
+- 返回 `{items, sources, keyword}`。腾讯岗位的 `description` 为职责，`requirement` 为任职要求及可选的「加分项：」段落，`url` 为官网详情链接（缺少岗位 ID 时为官网入口）。
+- 腾讯按 `postId` 并发补拉详情（每批最多 6 个并行请求），详情缓存 300 秒，跨关键词复用。单项请求失败或字段为空时，保留相应摘要，不影响其他岗位。打分和模拟面试首轮分别传入最多 1500 字职责、1500 字要求及独立的官网链接。

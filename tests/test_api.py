@@ -1,6 +1,8 @@
+import asyncio
 import json
 import sqlite3
 
+import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
@@ -143,6 +145,37 @@ def test_knowledge_full_text(client, workspace):
         outside.unlink()
 
 
+@pytest.mark.parametrize("filename", ["分类.md", "分类.txt"])
+def test_patch_knowledge_category(client, filename):
+    path = "/api/knowledge"
+    url = f"{path}/{filename}"
+    body = dict(filename=filename, category="notes", content="# 原文\r\n不修改内容")
+    saved = client.post(path, json=body).json()
+    try:
+        for category in ("jd", "resume", "notes"):
+            response = client.patch(url, json={"category": category})
+            assert response.status_code == 200 and response.json() == saved | {"category": category}
+            assert response.json() in client.get(path).json()["items"]
+            document = client.get(url).json()
+            assert document["category"] == category and document["content"] == body["content"]
+        for invalid in ({}, {"category": "other"}, {"category": None}):
+            assert client.patch(url, json=invalid).status_code == 422
+        assert client.get(url).json()["category"] == "notes"
+    finally:
+        client.delete(url)
+    assert client.patch(url, json={"category": "jd"}).status_code == 404
+
+
+def test_patch_knowledge_paths_and_cors(client):
+    for name in ("..%5Coutside.md", "C%3Atest.md", "NUL.txt", "file.exe"):
+        assert client.patch(f"/api/knowledge/{name}", json={"category": "jd"}).status_code == 400
+    response = client.options("/api/knowledge/file.md", headers={
+        "Origin": "http://127.0.0.1:5173", "Access-Control-Request-Method": "PATCH",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert response.status_code == 200 and "PATCH" in response.headers["access-control-allow-methods"]
+
+
 def test_custom_job_sources(client):
     path = "/api/jobs/custom-sources"
     payload = dict(name="示例公司", portal_url="https://jobs.example.com/open")
@@ -199,6 +232,187 @@ def test_mixed_job_search(client, monkeypatch):
     finally:
         for company in companies:
             client.delete(f"{path}/{company['id']}")
+
+
+def test_tencent_details_concurrency_and_fallback(client, monkeypatch):
+    posts = [{"positionTitle": "市场营销", "postId": 99}, {"positionTitle": "前端开发"}]
+    posts.extend(dict(positionTitle="后端开发", postId=index) for index in range(1, 10))
+    calls = []
+    active = peak = 0
+
+    async def send(self, request, **kwargs):
+        nonlocal active, peak
+        if request.method == "POST":
+            return httpx.Response(200, request=request, json={"data": {"positionList": posts}})
+        post_id = request.url.params["postId"]
+        calls.append((str(request.url), request.headers.get("Referer")))
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        if post_id == "2":
+            raise httpx.ReadTimeout("timeout")
+        data = {
+            "1": dict(desc="责" * 1600, request="需" * 900, graduateBonus="论文", internBonus="开源"),
+            "3": dict(desc=" ", request="熟悉 SQL", internBonus="竞赛"),
+            "4": dict(desc="维护服务", request=""),
+            "5": dict(desc="", request="", topicDetail="课题背景：优化器", topicRequirement="熟悉 C++", internBonus="低年级可投"),
+        }.get(post_id)
+        return httpx.Response(200, request=request, json={"data": data})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    job_sources.clear_cache()
+    try:
+        result = client.get("/api/jobs/search?companies=tencent&limit=9").json()
+        assert result["sources"][0]["status"] == "ok" and peak == 6
+        assert sorted(calls) == [
+            (f"https://join.qq.com/api/v1/jobDetails/getJobDetailsByPostId?postId={index}", "https://join.qq.com/")
+            for index in range(1, 9)]
+        jobs = result["items"]
+        assert len(jobs) == 9 and jobs[0]["url"] == "https://join.qq.com/post.html"
+        assert jobs[1]["url"] == "https://join.qq.com/post_detail.html?postid=1"
+        assert jobs[1]["description"] == "责" * 1500
+        assert jobs[1]["requirement"] == "需" * 900 + "\n加分项：\n论文\n开源"
+        assert jobs[2]["description"] == jobs[3]["description"] == jobs[0]["description"]
+        assert jobs[2]["requirement"] == jobs[4]["requirement"] == jobs[0]["requirement"]
+        assert jobs[3]["requirement"] == "熟悉 SQL\n加分项：\n竞赛"
+        assert jobs[4]["description"] == "维护服务"
+        assert jobs[5]["description"] == "课题背景：优化器"
+        assert jobs[5]["requirement"] == "熟悉 C++\n加分项：\n低年级可投"
+    finally:
+        job_sources.clear_cache()
+
+
+def test_tencent_short_list_cache(client, monkeypatch):
+    limits = []
+
+    async def fetch(client, keyword, limit):
+        limits.append(limit)
+        return [{"title": "研发"}]
+
+    monkeypatch.setitem(job_sources.FETCHERS, "tencent", fetch)
+    job_sources.clear_cache()
+    try:
+        for limit in (2, 2, 8):
+            result = client.get(f"/api/jobs/search?companies=tencent&limit={limit}").json()
+            assert result["items"] == [{"title": "研发"}]
+        assert limits == [2, 8]
+    finally:
+        job_sources.clear_cache()
+
+
+def test_tencent_detail_cache(monkeypatch):
+    calls = []
+
+    def respond(request):
+        if request.method == "POST":
+            data = {"positionList": [{"positionTitle": "研发", "postId": 42}]}
+        else:
+            calls.append(request)
+            data = dict(desc=f"职责 {len(calls)}", request="要求", graduateBonus="专利")
+        return httpx.Response(200, json={"data": data})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            first = await job_sources._fetch_tencent(http, "研发", 1)
+            assert first[0]["requirement"] == "要求\n加分项：\n专利"
+            assert await job_sources._fetch_tencent(http, "开发", 1) == first and len(calls) == 1
+            monkeypatch.setattr(job_sources, "CACHE_TTL_SECONDS", 0)
+            refreshed = await job_sources._fetch_tencent(http, "开发", 1)
+            assert refreshed[0]["description"] == "职责 2"
+            job_sources.clear_cache()
+            assert not job_sources._TENCENT_DETAIL_CACHE
+
+    job_sources.clear_cache()
+    asyncio.run(check())
+
+
+def test_delete_thread_empty_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAREER_COPILOT_DB_PATH", str(tmp_path / "empty.db"))
+    monkeypatch.setenv("CAREER_COPILOT_WARMUP_JOBS", "0")
+    with TestClient(create_app(tmp_path)) as http:
+        assert http.delete("/api/threads/%20%20").status_code == 400
+        response = http.delete("/api/threads/new")
+        assert response.status_code == 200
+        assert response.json() == dict(deleted=True, thread_id="new", deleted_traces=0)
+
+
+def test_delete_thread_isolated_and_idempotent(demo, workspace):
+    for thread in ("remove", "remove", "keep"):
+        chat(demo, thread, "请分析简历与岗位的匹配度", "jd-analyzer")
+
+    def counts(thread):
+        with sqlite3.connect(workspace / "test.db") as db:
+            return [db.execute(f"SELECT count(*) FROM {table} WHERE thread_id=?", (thread,)).fetchone()[0]
+                    for table in ("checkpoints", "writes", "traces")]
+
+    before, other = counts("remove"), counts("keep")
+    assert all(before) and all(other) and before[2] == 2
+    url = "/api/threads/remove"
+    demo.app.state.agent.active.add("remove")
+    try:
+        assert demo.delete(url).status_code == 409 and counts("remove") == before
+    finally:
+        demo.app.state.agent.active.remove("remove")
+    with sqlite3.connect(workspace / "test.db") as db:
+        db.execute(
+            "CREATE TRIGGER fail_trace_delete BEFORE DELETE ON traces "
+            "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;"
+        )
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            demo.delete(url)
+        assert counts("remove") == before and counts("keep") == other
+        assert "remove" not in demo.app.state.agent.active
+    finally:
+        with sqlite3.connect(workspace / "test.db") as db:
+            db.execute("DROP TRIGGER IF EXISTS fail_trace_delete")
+    for expected in (2, 0):
+        response = demo.delete(url)
+        assert response.status_code == 200
+        assert response.json() == dict(deleted=True, thread_id="remove", deleted_traces=expected)
+        assert counts("remove") == [0, 0, 0] and counts("keep") == other
+
+
+def test_delete_thread_concurrent_with_trace_write(demo, workspace):
+    chat(demo, "del-concurrent", "请分析简历与岗位的匹配度", "jd-analyzer")
+    agent = demo.app.state.agent
+    repo = agent.resources[0]
+
+    async def run_concurrent():
+        async def writer():
+            await asyncio.sleep(0)
+            repo.save_trace(dict(
+                trace_id="concurrent-trace-1", thread_id="other-live", mode="auto",
+                skill_name="jd-analyzer", total_duration_ms=10, prompt_tokens=0,
+                completion_tokens=0, status="completed",
+            ))
+
+        deleted, _ = await asyncio.gather(agent.delete_thread("del-concurrent"), writer())
+        return deleted
+
+    # Run inside the app's own event loop via TestClient portal so saver.conn and writer share one loop.
+    assert demo.portal.call(run_concurrent) == 1
+    with sqlite3.connect(workspace / "test.db") as db:
+        assert db.execute("SELECT count(*) FROM checkpoints WHERE thread_id='del-concurrent'").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM traces WHERE trace_id='concurrent-trace-1'").fetchone()[0] == 1
+
+
+def test_tencent_inline_jd_scored_without_refetch(demo):
+    url = "https://join.qq.com/post_detail.html?postid=42"
+    jd = "岗位职责：开发 Python 服务\n岗位要求：" + "分布式" * 160 + "\n加分项：\nGo"
+    result = chat(demo, "tencent-jd", f"请做 ML 匹配打分：\n{jd}\n官网链接：{url}", "jd-analyzer")
+    tools = select(result, "tool")
+    assert {tool["tool_name"] for tool in tools} == {"score_resume_jd"}
+    assert tools[-1]["arguments"]["jd_text"] == jd
+    assert url in "".join(token["content"] for token in select(result, "token"))
+
+
+def test_tencent_interview_uses_requirements_not_url(demo):
+    message = "请模拟面试。\n岗位职责：研发服务\n岗位要求：" + "认真" * 250 + "熟悉 Python\n官网链接：https://join.qq.com/"
+    result = chat(demo, "tencent-interview", message, "mock-interviewer", user_id="tencent-candidate")
+    assert select(result, "rag")[0]["query"] == message
+    assert "Python" in "".join(token["content"] for token in select(result, "token"))
 
 
 def test_jd_graph_and_trace(demo, workspace):

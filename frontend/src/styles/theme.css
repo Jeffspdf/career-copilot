@@ -1695,6 +1695,78 @@ body:has(dialog[open]) {
   font-size: 11px;
 }
 
+.delete-dialog {
+  max-width: 440px;
+}
+
+.delete-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.delete-dialog p {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.doc-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.doc-filters .segmented-nav {
+  flex-wrap: wrap;
+  border-radius: var(--radius-md);
+}
+
+.doc-filters .input {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+
+.doc-filters .nav-pill, .reader-toolbar .nav-pill, .reader-toolbar .btn {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.doc-card, .doc-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.doc-card {
+  padding: 14px 16px;
+  align-items: flex-start;
+}
+
+.doc-meta {
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.category-select {
+  cursor: pointer;
+  padding: 5px 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.category-select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
 .doc-link {
   flex: 1;
   min-width: 0;
@@ -1709,34 +1781,127 @@ body:has(dialog[open]) {
   border-color: var(--accent-border);
 }
 
+.reader {
+  max-width: 900px;
+  height: 85dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
+.reader-wide {
+  max-width: 1280px;
+  height: 92dvh;
+}
+
+.reader-full {
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  border-radius: 0;
+  border: 0;
+}
+
+.reader > div {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
 .doc-header {
   align-items: center;
   gap: 10px;
+  padding: 16px 22px;
 }
 
 .doc-header h2 {
   margin: 0 auto 0 0;
   font-size: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .modal-header .icon-btn {
   flex-shrink: 0;
 }
 
-.doc-body {
-  font-size: 14.5px;
-  line-height: 1.8;
+.reader-toolbar, .reader-font, .reader-mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
+
+.reader-toolbar {
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.reader-mode { margin-left: auto; }
+.reader-font { font-size: 12px; font-variant-numeric: tabular-nums; }
+.reader-toolbar [aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
+
+.reader-layout {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.reader-outline {
+  flex: 0 0 min(26%, 270px);
+  overflow: auto;
+  padding: 16px 10px;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-hairline);
+}
+
+.reader-outline button {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.reader-outline button:hover, .reader-outline button:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.doc-body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 26px clamp(18px, 4vw, 64px);
+  line-height: 1.8;
+  transition: font-size .18s var(--ease);
+}
+
+.doc-body :is(h1, h2, h3, h4) { scroll-margin-top: 24px; }
+.doc-body h1 { font-size: 1.8em; }
+.doc-body h2 { font-size: 1.45em; }
+.doc-body h3 { font-size: 1.2em; }
+.doc-body h4 { font-size: 1.05em; }
+.doc-body :is(code, pre, table) { font-size: .92em; }
+.doc-body pre code { font-size: inherit; }
 
 .doc-text {
   white-space: pre-wrap;
 }
 
 .doc-body textarea {
-  height: 55dvh;
+  height: 100%;
   display: block;
+  font-size: inherit;
   line-height: 1.7;
-  resize: vertical;
+  resize: none;
 }
 
 .company-list {
@@ -1822,6 +1987,20 @@ body:has(dialog[open]) {
   .split-2 .card > div:has(> .segmented-nav) { flex-wrap: wrap; }
   .company-form { grid-template-columns: minmax(0, 1fr); }
   .modal-header, .modal-body { padding: 18px; }
+  .doc-card { flex-wrap: wrap; padding: 12px; }
+  .doc-card .doc-link { flex-basis: 100%; }
+  .doc-card .category-select { margin-right: auto; }
+  .doc-header { padding: 12px; gap: 6px; }
+  .doc-header h2 { font-size: 15px; }
+  .reader-toolbar { padding: 8px 10px; }
+  .reader-toolbar .btn, .reader-toolbar .nav-pill { padding-inline: 7px; }
+  .reader-outline {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(82%, 280px);
+    z-index: 1;
+    box-shadow: var(--shadow-md);
+  }
   .msg-bubble-assistant { padding: 14px; }
   .jobs-search { flex-basis: 100%; }
   .job-card-actions .btn { padding-inline: 8px; }

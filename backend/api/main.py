@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel, Field, StrictBool
 
-from backend.agent.graph import Agent
+from backend.agent.graph import Agent, ThreadBusyError
 from backend.config import Config, ROOT
 from backend.mcp_server.client import connect_mcp
 from backend.mcp_server.fetch import fetch_jd_url, validate_public_url
@@ -63,6 +63,10 @@ class Document(BaseModel):
     content: str
     category: str
     overwrite: StrictBool = False
+
+
+class CategoryUpdate(BaseModel):
+    category: Literal["resume", "notes", "jd"]
 
 
 class UrlImport(BaseModel):
@@ -133,7 +137,7 @@ def create_app(root: Path = ROOT):
 
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
-                       allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
+                       allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type"])
 
     @app.get("/api/health")
     def health():
@@ -164,6 +168,16 @@ def create_app(root: Path = ROOT):
     @app.post("/api/chat/approve")
     async def approve(body: Decision):
         return stream(body)
+
+    @app.delete("/api/threads/{thread_id}")
+    async def delete_thread(thread_id: str):
+        if not thread_id.strip():
+            raise HTTPException(400, "会话 ID 不能为空")
+        try:
+            count = await app.state.agent.delete_thread(thread_id)
+        except ThreadBusyError:
+            raise HTTPException(409, "该会话仍在执行中，请停止生成后重试。")
+        return dict(deleted=True, thread_id=thread_id, deleted_traces=count)
 
     @app.get("/api/applications")
     def applications():
@@ -208,6 +222,17 @@ def create_app(root: Path = ROOT):
             return dict(filename=filename, category=repo.categories().get(filename, category_for(filename)),
                         content=path.read_bytes().decode("utf-8-sig"), size_bytes=stat.st_size,
                         updated_at=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat())
+
+    @app.patch("/api/knowledge/{filename}")
+    def update_category(filename: str, body: CategoryUpdate):
+        path = safe_file(knowledge, filename, {".md", ".txt"})
+        rag = app.state.rag
+        with rag.lock:
+            if not path.is_file():
+                raise HTTPException(404, "文档不存在")
+            repo.set_category(filename, body.category)
+            rag.refresh()
+            return next(item for item in rag.items() if item["filename"] == filename)
 
     @app.post("/api/knowledge")
     def upload(body: Document):

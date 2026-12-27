@@ -3,6 +3,8 @@ from datetime import datetime
 
 from backend.ml.matcher import skills_in
 
+INLINE_JOB = re.compile(r"^(岗位职责：.*?\n岗位要求：.*?)\n官网链接：(https?://\S+)$", re.M | re.S)
+
 
 def topic_of(text):
     special = re.search(r"RRF|BM25|RAG|MCP|LangGraph|ReAct|Workflow|Redis|TCP|HTTP|索引|死锁|事务|检索|重排", text, re.I)
@@ -27,6 +29,9 @@ def weakness(message, history):
 
 def interview(state):
     message, memories = state["message"], state["memories"]
+    job = INLINE_JOB.search(message)
+    if job:
+        message = job[1]
     history = state["history"]
     weak = weakness(message, history)
     explicit_switch = re.search(r"(?:改考|换考|考考我|聊聊)\s*([A-Za-z0-9\u4e00-\u9fff_+-]{2,20})", message)
@@ -106,9 +111,10 @@ async def track(text, call):
 
 async def analyze(state, rag, call):
     message = state["message"]
+    job = INLINE_JOB.search(message)
     url = re.search(r"https?://[^\s，。；）)]+", message)
     repo = re.search(r"(?:github\.com/|仓库\s*[:：]?\s*|github\s+)([\w.-]+/[\w.-]+)", message, re.I)
-    if repo:
+    if repo and not job:
         result = await call("fetch_github_repo", {"repo_url_or_slug": repo[1]})
         if result["status"] != "ok":
             return result["reason"] + "。" + result["hint"]
@@ -116,7 +122,9 @@ async def analyze(state, rag, call):
                 f"{result['readme_summary']}\n建议准备项目入口、请求生命周期、并发处理与测试方法。")
     jd = ""
     source = "用户提供的 JD"
-    if url:
+    if job:
+        jd, source = job.groups()
+    elif url:
         source = url[0]
         if re.search("列表|汇总|多个岗位|校招合集", message):
             result = await call("fetch_public_job_board", {"source_url": source,
